@@ -6,6 +6,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=notify
+Environment=GOGC=25
+Environment=GOMEMLIMIT=100MiB
 TimeoutStartSec=infinity
 TimeoutStopSec=2min
 ExecStart=/usr/bin/rclone mount gdrive: %h/GoogleDrive \

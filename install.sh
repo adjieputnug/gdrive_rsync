@@ -16,8 +16,13 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     exit 0
 fi
 
-# 1. Install Google Drive Sync Monitor tray app
+# 1. Build (if Cargo present) and install Google Drive Sync Monitor tray app
 "$SCRIPT_DIR/gdrive-sync-monitor-installer.sh"
+if [[ -f "$SCRIPT_DIR/Cargo.toml" ]] && command -v cargo >/dev/null 2>&1; then
+    echo "Building Rust gdrive-sync-monitor..."
+    cargo build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    install -m 755 "$SCRIPT_DIR/target/release/gdrive-sync-monitor" "$HOME/.local/bin/gdrive-sync-monitor"
+fi
 
 # 2. Detect rclone binary across standard and Homebrew paths
 RCLONE_BIN="$(command -v rclone || true)"
