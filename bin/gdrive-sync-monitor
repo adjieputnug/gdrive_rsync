@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Google Drive Sync Monitor - KDE System Tray + bottom-right Mini Status popup."""
+"""Google Drive Sync Monitor - Cross-distro System Tray + bottom-right Mini Status popup."""
 import json
 import os
 import sys
@@ -13,27 +13,32 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
-gi.require_version("GtkLayerShell", "0.1")
-gi.require_version("Dbusmenu", "0.4")
-from gi.repository import (  # noqa: E402
-    Dbusmenu,
-    Gdk,
-    GdkPixbuf,
-    Gio,
-    GLib,
-    Gtk,
-    GtkLayerShell,
-    Pango,
-)
-from PIL import Image  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
+
+try:
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell  # type: ignore
+except Exception:  # noqa: BLE001
+    GtkLayerShell = None
+
+try:
+    gi.require_version("Dbusmenu", "0.4")
+    from gi.repository import Dbusmenu  # type: ignore
+except Exception:  # noqa: BLE001
+    Dbusmenu = None
+
+try:
+    from PIL import Image  # type: ignore
+except Exception:  # noqa: BLE001
+    Image = None
 
 HOME = os.path.expanduser("~")
 RC = "http://127.0.0.1:5572"
 GDRIVE_DIR = os.path.join(HOME, "GoogleDrive")
 ICON_DIR = os.path.join(HOME, ".local/share/icons")
-ICON_PNG = os.path.join(ICON_DIR, "hicolor/48x48/apps/rsync-gdrive.png")
-ICON_BASE_PNG = os.path.join(ICON_DIR, "rsync-gdrive.png")
-ICO_SRC = os.path.join(HOME, "Downloads/rsync-gdrive.ico")
+ICON_NAME = "gdrive-sync-monitor"
+ICON_PNG = os.path.join(ICON_DIR, "hicolor/48x48/apps/gdrive-sync-monitor.png")
+ICON_BASE_PNG = os.path.join(ICON_DIR, "gdrive-sync-monitor.png")
 HISTORY_MAX = 8
 
 SNI_XML = """
@@ -186,24 +191,19 @@ def human_eta(s):
         return "-"
     s = int(s)
     if s < 60:
-        return f"{s}d"
+        return f"{s}s"
     if s < 3600:
-        return f"{s // 60}m {s % 60}d"
-    return f"{s // 3600}j {(s % 3600) // 60}m"
+        return f"{s // 60}m {s % 60}s"
+    return f"{s // 3600}h {(s % 3600) // 60}m"
 
 
 def load_tray_pixmaps():
-    path = next(
-        (p for p in (ICON_BASE_PNG, ICO_SRC, ICON_PNG) if os.path.exists(p)),
-        None,
-    )
+    if Image is None:
+        return []
+    path = next((p for p in (ICON_BASE_PNG, ICON_PNG) if os.path.exists(p)), None)
     if path is None:
         return []
-    im = Image.open(path)
-    if hasattr(im, "ico") and hasattr(im.ico, "sizes"):
-        best = max(im.ico.sizes(), key=lambda s: s[0] * s[1])
-        im.size = best
-    im = im.convert("RGBA")
+    im = Image.open(path).convert("RGBA")
     out = []
     for sz in (24, 32, 48, 64):
         scaled = im.resize((sz, sz), Image.Resampling.LANCZOS)
@@ -218,21 +218,33 @@ def open_gdrive_folder():
 
 
 class MiniStatusWindow(Gtk.Window):
+    POPUP_W = 380
+    POPUP_H = 440
+
     def __init__(self, app):
         super().__init__(application=app, title="Google Drive Sync Monitor")
         self.get_style_context().add_class("mini-popup")
         self.set_decorated(False)
         self.set_resizable(False)
-        self.set_size_request(380, 440)
+        self.set_size_request(self.POPUP_W, self.POPUP_H)
 
-        # Configure Wayland layer-shell bottom-right anchor before realizing
-        GtkLayerShell.init_for_window(self)
-        GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
-        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
-        GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, True)
-        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 10)
-        GtkLayerShell.set_margin(self, GtkLayerShell.Edge.RIGHT, 10)
-        GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.ON_DEMAND)
+        self.use_layer_shell = (
+            GtkLayerShell is not None and GtkLayerShell.is_supported()
+        )
+        if self.use_layer_shell:
+            GtkLayerShell.init_for_window(self)
+            GtkLayerShell.set_layer(self, GtkLayerShell.Layer.TOP)
+            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.BOTTOM, True)
+            GtkLayerShell.set_anchor(self, GtkLayerShell.Edge.RIGHT, True)
+            GtkLayerShell.set_margin(self, GtkLayerShell.Edge.BOTTOM, 10)
+            GtkLayerShell.set_margin(self, GtkLayerShell.Edge.RIGHT, 10)
+            GtkLayerShell.set_keyboard_mode(self, GtkLayerShell.KeyboardMode.ON_DEMAND)
+        else:
+            self.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+            self.set_keep_above(True)
+            self.set_skip_taskbar_hint(True)
+            self.set_skip_pager_hint(True)
+            self._position_bottom_right()
 
         self.connect("delete-event", self._on_delete)
         self.connect("key-press-event", self._on_key_press)
@@ -245,8 +257,11 @@ class MiniStatusWindow(Gtk.Window):
         hdr.get_style_context().add_class("header-box")
         root.pack_start(hdr, False, False, 0)
 
-        if os.path.exists(ICON_PNG):
-            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(ICON_PNG, 24, 24, True)
+        icon_path = next(
+            (p for p in (ICON_PNG, ICON_BASE_PNG) if os.path.exists(p)), None
+        )
+        if icon_path:
+            pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 24, 24, True)
             hdr.pack_start(Gtk.Image.new_from_pixbuf(pix), False, False, 0)
 
         title_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
@@ -254,25 +269,25 @@ class MiniStatusWindow(Gtk.Window):
         title_lbl.get_style_context().add_class("title-lbl")
         title_col.pack_start(title_lbl, False, False, 0)
 
-        self.status_lbl = Gtk.Label(label="● Menghubungkan...", xalign=0)
+        self.status_lbl = Gtk.Label(label="● Connecting...", xalign=0)
         self.status_lbl.get_style_context().add_class("dim-lbl")
         title_col.pack_start(self.status_lbl, False, False, 0)
         hdr.pack_start(title_col, True, True, 0)
 
-        open_btn = Gtk.Button(label="Buka")
+        open_btn = Gtk.Button(label="Open")
         open_btn.get_style_context().add_class("mini-btn")
-        open_btn.set_tooltip_text("Buka Google Drive di Dolphin")
+        open_btn.set_tooltip_text("Open Google Drive folder")
         open_btn.connect("clicked", lambda *_: open_gdrive_folder())
         hdr.pack_start(open_btn, False, False, 0)
 
         close_btn = Gtk.Button(label="✕")
         close_btn.get_style_context().add_class("mini-btn")
-        close_btn.set_tooltip_text("Sembunyikan ke System Tray")
+        close_btn.set_tooltip_text("Hide to System Tray")
         close_btn.connect("clicked", lambda *_: self.hide())
         hdr.pack_start(close_btn, False, False, 0)
 
         # Stats summary bar
-        self.stats_lbl = Gtk.Label(label="Memuat statistik...", xalign=0)
+        self.stats_lbl = Gtk.Label(label="Loading stats...", xalign=0)
         self.stats_lbl.set_line_wrap(True)
         self.stats_lbl.get_style_context().add_class("dim-lbl")
         self.stats_lbl.set_margin_start(12)
@@ -293,15 +308,15 @@ class MiniStatusWindow(Gtk.Window):
         body.set_margin_bottom(8)
         scroll.add(body)
 
-        body.pack_start(self._section("Sedang Sinkronisasi"), False, False, 0)
+        body.pack_start(self._section("Active Transfers"), False, False, 0)
         self.active_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         body.pack_start(self.active_box, False, False, 0)
 
-        body.pack_start(self._section("Antrean Upload"), False, False, 0)
+        body.pack_start(self._section("Upload Queue"), False, False, 0)
         self.queue_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         body.pack_start(self.queue_box, False, False, 0)
 
-        body.pack_start(self._section("Baru Selesai"), False, False, 0)
+        body.pack_start(self._section("Recently Completed"), False, False, 0)
         self.hist_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         body.pack_start(self.hist_box, False, False, 0)
 
@@ -314,10 +329,22 @@ class MiniStatusWindow(Gtk.Window):
         self.footer_lbl.get_style_context().add_class("dim-lbl")
         ftr.pack_start(self.footer_lbl, True, True, 0)
 
-        quit_btn = Gtk.Button(label="Keluar Tray")
+        quit_btn = Gtk.Button(label="Quit Tray")
         quit_btn.get_style_context().add_class("mini-btn")
         quit_btn.connect("clicked", lambda *_: app.quit())
         ftr.pack_start(quit_btn, False, False, 0)
+
+    def _position_bottom_right(self):
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        mon = display.get_primary_monitor() or display.get_monitor(0)
+        if mon is None:
+            return
+        area = mon.get_workarea()
+        x = max(area.x, area.x + area.width - self.POPUP_W - 12)
+        y = max(area.y, area.y + area.height - self.POPUP_H - 12)
+        self.move(x, y)
 
     def _on_delete(self, *_):
         self.hide()
@@ -375,19 +402,20 @@ class MiniStatusWindow(Gtk.Window):
 
         if data is None:
             ctx.add_class("dim-lbl")
-            self.status_lbl.set_text("● Menghubungkan...")
+            self.status_lbl.set_text("● Connecting...")
             return
 
         if not data["ok"]:
             ctx.add_class("status-err")
-            self.status_lbl.set_text("● Rclone Terputus")
+            self.status_lbl.set_text("● Rclone Disconnected")
             self.stats_lbl.set_text(
-                "Service tidak merespons. Jalankan: systemctl --user start rclone-gdrive.service"
+                "Service not responding. Run: systemctl --user start rclone-gdrive.service"
             )
             self._clear(self.active_box)
             self._clear(self.queue_box)
             self._clear(self.hist_box)
-            self.show_all() if self.get_visible() else None
+            if self.get_visible():
+                self.show_all()
             return
 
         stats, vfs, queue = data["stats"], data["vfs"], data["queue"]
@@ -398,30 +426,30 @@ class MiniStatusWindow(Gtk.Window):
         ctx.add_class("status-ok")
         if transferring or queue:
             self.status_lbl.set_text(
-                f"● Menyinkronkan ({len(transferring)} aktif, {len(queue)} antre)"
+                f"● Syncing ({len(transferring)} active, {len(queue)} queued)"
             )
         else:
-            self.status_lbl.set_text("● Aktif & Sinkron")
+            self.status_lbl.set_text("● Active & Synced")
 
         self.stats_lbl.set_text(
-            f"Kecepatan: {human(stats.get('speed', 0))}/s  |  "
-            f"Cache SSD: {human(disk.get('bytesUsed', 0))} ({disk.get('files', 0)} file)  |  "
-            f"Terindeks: {indexed_files} file"
+            f"Speed: {human(stats.get('speed', 0))}/s  |  "
+            f"SSD Cache: {human(disk.get('bytesUsed', 0))} ({disk.get('files', 0)} files)  |  "
+            f"Indexed: {indexed_files} files"
         )
 
         self._clear(self.active_box)
         if not transferring:
-            idle = Gtk.Label(label="Tidak ada transfer aktif.", xalign=0)
+            idle = Gtk.Label(label="No active transfers.", xalign=0)
             idle.get_style_context().add_class("dim-lbl")
             self.active_box.pack_start(idle, False, False, 0)
         for t in transferring:
             size = t.get("size", 0) or 0
             done = t.get("bytes", 0) or 0
             frac = (done / size) if size and done else -1
-            pct = f"{frac * 100:.0f}%" if frac >= 0 else "Memulai..."
+            pct = f"{frac * 100:.0f}%" if frac >= 0 else "Starting..."
             detail = (
                 f"{human(done)} / {human(size)}  |  {human(t.get('speed', 0))}/s  |  "
-                f"sisa {human_eta(t.get('eta'))}"
+                f"ETA {human_eta(t.get('eta'))}"
             )
             self.active_box.pack_start(
                 self._card(t.get("name", "?"), detail, frac, pct), False, False, 0
@@ -429,11 +457,11 @@ class MiniStatusWindow(Gtk.Window):
 
         self._clear(self.queue_box)
         if not queue:
-            empty_q = Gtk.Label(label="Antrean upload kosong.", xalign=0)
+            empty_q = Gtk.Label(label="Upload queue is empty.", xalign=0)
             empty_q.get_style_context().add_class("dim-lbl")
             self.queue_box.pack_start(empty_q, False, False, 0)
         for q in queue:
-            state = "Sedang upload" if q.get("uploading") else "Menunggu upload"
+            state = "Uploading" if q.get("uploading") else "Waiting to upload"
             self.queue_box.pack_start(
                 self._card(q.get("name", "?"), f"{state}  |  {human(q.get('size', 0))}"),
                 False,
@@ -443,12 +471,12 @@ class MiniStatusWindow(Gtk.Window):
 
         self._clear(self.hist_box)
         if not history:
-            empty_h = Gtk.Label(label="Belum ada file selesai pada sesi ini.", xalign=0)
+            empty_h = Gtk.Label(label="No completed files in this session.", xalign=0)
             empty_h.get_style_context().add_class("dim-lbl")
             self.hist_box.pack_start(empty_h, False, False, 0)
         for name, (ts, size) in reversed(list(history.items())):
             self.hist_box.pack_start(
-                self._card(name, f"Selesai {ts}  |  {human(size)}"), False, False, 0
+                self._card(name, f"Done {ts}  |  {human(size)}"), False, False, 0
             )
 
         if self.get_visible():
@@ -465,46 +493,51 @@ class StatusNotifierTray:
         self.service_name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
         self.pixmaps = load_tray_pixmaps()
         self.overlay_name = ""
-        self.tooltip_sub = "Menghubungkan ke rclone..."
+        self.tooltip_sub = "Connecting to rclone..."
         self.status_str = "Active"
+        self.menu_path = "/MenuBar" if Dbusmenu is not None else "/NO_DBUSMENU"
 
-        # Dbusmenu context menu
-        self.menu_server = Dbusmenu.Server.new("/MenuBar")
-        root = Dbusmenu.Menuitem.new()
+        if Dbusmenu is not None:
+            self.menu_server = Dbusmenu.Server.new("/MenuBar")
+            root = Dbusmenu.Menuitem.new()
 
-        toggle_item = Dbusmenu.Menuitem.new()
-        toggle_item.property_set(
-            Dbusmenu.MENUITEM_PROP_LABEL, "Tampilkan / Sembunyikan Mini Status"
-        )
-        toggle_item.connect(
-            Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
-            lambda *_: GLib.idle_add(self.app.toggle_popup),
-        )
-        root.child_append(toggle_item)
+            toggle_item = Dbusmenu.Menuitem.new()
+            toggle_item.property_set(
+                Dbusmenu.MENUITEM_PROP_LABEL, "Show / Hide Mini Status"
+            )
+            toggle_item.connect(
+                Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
+                lambda *_: GLib.idle_add(self.app.toggle_popup),
+            )
+            root.child_append(toggle_item)
 
-        open_item = Dbusmenu.Menuitem.new()
-        open_item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, "Buka Folder Google Drive")
-        open_item.connect(
-            Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
-            lambda *_: GLib.idle_add(open_gdrive_folder),
-        )
-        root.child_append(open_item)
+            open_item = Dbusmenu.Menuitem.new()
+            open_item.property_set(
+                Dbusmenu.MENUITEM_PROP_LABEL, "Open Google Drive Folder"
+            )
+            open_item.connect(
+                Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
+                lambda *_: GLib.idle_add(open_gdrive_folder),
+            )
+            root.child_append(open_item)
 
-        sep = Dbusmenu.Menuitem.new()
-        sep.property_set(
-            Dbusmenu.MENUITEM_PROP_TYPE, Dbusmenu.CLIENT_TYPES_SEPARATOR
-        )
-        root.child_append(sep)
+            sep = Dbusmenu.Menuitem.new()
+            sep.property_set(
+                Dbusmenu.MENUITEM_PROP_TYPE, Dbusmenu.CLIENT_TYPES_SEPARATOR
+            )
+            root.child_append(sep)
 
-        quit_item = Dbusmenu.Menuitem.new()
-        quit_item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, "Keluar")
-        quit_item.connect(
-            Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
-            lambda *_: GLib.idle_add(self.app.quit),
-        )
-        root.child_append(quit_item)
+            quit_item = Dbusmenu.Menuitem.new()
+            quit_item.property_set(Dbusmenu.MENUITEM_PROP_LABEL, "Quit")
+            quit_item.connect(
+                Dbusmenu.MENUITEM_SIGNAL_ITEM_ACTIVATED,
+                lambda *_: GLib.idle_add(self.app.quit),
+            )
+            root.child_append(quit_item)
 
-        self.menu_server.set_root(root)
+            self.menu_server.set_root(root)
+        else:
+            self.menu_server = None
 
         self.node_info = Gio.DBusNodeInfo.new_for_xml(SNI_XML)
         self.name_owner_id = Gio.bus_own_name(
@@ -557,7 +590,9 @@ class StatusNotifierTray:
             pass
 
     def _on_method_call(self, _conn, _sender, _path, _iface, method, _params, invocation):
-        if method in ("Activate", "SecondaryActivate"):
+        if method in ("Activate", "SecondaryActivate") or (
+            method == "ContextMenu" and self.menu_server is None
+        ):
             GLib.idle_add(self.app.toggle_popup)
         invocation.return_value(None)
 
@@ -575,11 +610,11 @@ class StatusNotifierTray:
         if prop == "IconThemePath":
             return GLib.Variant("s", ICON_DIR)
         if prop == "Menu":
-            return GLib.Variant("o", "/MenuBar")
+            return GLib.Variant("o", self.menu_path)
         if prop == "ItemIsMenu":
             return GLib.Variant("b", False)
         if prop == "IconName":
-            return GLib.Variant("s", "rsync-gdrive")
+            return GLib.Variant("s", ICON_NAME)
         if prop == "IconPixmap":
             return GLib.Variant("a(iiay)", self.pixmaps)
         if prop == "OverlayIconName":
@@ -595,7 +630,7 @@ class StatusNotifierTray:
         if prop == "ToolTip":
             return GLib.Variant(
                 "(sa(iiay)ss)",
-                ("rsync-gdrive", [], "Google Drive Sync Monitor", self.tooltip_sub),
+                (ICON_NAME, [], "Google Drive Sync Monitor", self.tooltip_sub),
             )
         return None
 
@@ -671,6 +706,8 @@ class SyncMonitorApp(Gtk.Application):
     def show_popup(self):
         if self.win:
             self._tick()
+            if not self.win.use_layer_shell:
+                self.win._position_bottom_right()
             self.win.show_all()
             self.win.present()
 
@@ -712,13 +749,13 @@ class SyncMonitorApp(Gtk.Application):
 
             is_syncing = bool(active or queue)
             tip = (
-                f"Menyinkronkan {len(active)} file ({human(stats.get('speed', 0))}/s)"
+                f"Syncing {len(active)} file(s) ({human(stats.get('speed', 0))}/s)"
                 if is_syncing
-                else "Google Drive aktif & sinkron (klik untuk status)"
+                else "Google Drive active & synced (click for status)"
             )
             self.tray.update_state(True, is_syncing, tip)
         elif data is not None:
-            self.tray.update_state(False, False, "Rclone terputus")
+            self.tray.update_state(False, False, "Rclone disconnected")
 
         if self.win:
             self.win.update_view(data, self.history)

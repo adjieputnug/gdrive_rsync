@@ -19,29 +19,50 @@ fi
 # 1. Install Google Drive Sync Monitor tray app
 "$SCRIPT_DIR/gdrive-sync-monitor-installer.sh"
 
-# 2. Detect rclone binary
+# 2. Detect rclone binary across standard and Homebrew paths
 RCLONE_BIN="$(command -v rclone || true)"
-if [[ -z "$RCLONE_BIN" && -x /home/linuxbrew/.linuxbrew/bin/rclone ]]; then
-    RCLONE_BIN="/home/linuxbrew/.linuxbrew/bin/rclone"
-fi
+for candidate in /home/linuxbrew/.linuxbrew/bin/rclone /usr/local/bin/rclone /usr/bin/rclone; do
+    if [[ -z "$RCLONE_BIN" && -x "$candidate" ]]; then
+        RCLONE_BIN="$candidate"
+    fi
+done
 if [[ -z "$RCLONE_BIN" ]]; then
     echo ""
     echo "ERROR: 'rclone' is not installed."
-    echo "On Bazzite / Fedora Kinoite, install it with: brew install rclone"
+    echo "Install it using your distribution's package manager:"
+    echo "  - Debian / Ubuntu / Mint : sudo apt install rclone fuse3"
+    echo "  - Fedora / RHEL          : sudo dnf install rclone fuse3"
+    echo "  - Bazzite / Kinoite      : brew install rclone"
+    echo "  - Arch / Manjaro         : sudo pacman -S rclone fuse3"
+    echo "  - openSUSE               : sudo zypper install rclone fuse3"
     exit 1
 fi
 
-# 3. Install systemd user service & prepare mountpoint
-mkdir -p "$HOME/.config/systemd/user" "$MOUNT_DIR"
-sed "s|/home/linuxbrew/.linuxbrew/bin/rclone|$RCLONE_BIN|g" "$SERVICE_SRC" > "$SERVICE_DST"
-systemctl --user daemon-reload
-
-# 4. Exclude ~/GoogleDrive from KDE Baloo file indexer
-if command -v balooctl6 >/dev/null 2>&1; then
-    balooctl6 config add excludeFolders "$MOUNT_DIR" >/dev/null 2>&1 || true
+# 3. Detect fusermount3 / fusermount for FUSE unmount
+FUSERMOUNT_BIN="$(command -v fusermount3 || command -v fusermount || true)"
+if [[ -z "$FUSERMOUNT_BIN" ]]; then
+    echo ""
+    echo "ERROR: 'fusermount3' (or 'fusermount') was not found."
+    echo "Please install the 'fuse3' (or 'fuse') package for your distribution."
+    exit 1
 fi
 
-# 5. Enable & start service if 'gdrive:' remote already exists
+# 4. Install systemd user service & prepare mountpoint
+mkdir -p "$HOME/.config/systemd/user" "$MOUNT_DIR"
+sed -e "s|/usr/bin/rclone|$RCLONE_BIN|g" \
+    -e "s|/usr/bin/fusermount3|$FUSERMOUNT_BIN|g" \
+    "$SERVICE_SRC" > "$SERVICE_DST"
+systemctl --user daemon-reload
+
+# 5. Exclude ~/GoogleDrive from KDE Baloo file indexer (if KDE Baloo is installed)
+for baloo_cmd in balooctl6 balooctl; do
+    if command -v "$baloo_cmd" >/dev/null 2>&1; then
+        "$baloo_cmd" config add excludeFolders "$MOUNT_DIR" >/dev/null 2>&1 || true
+        break
+    fi
+done
+
+# 6. Enable & start service if 'gdrive:' remote already exists
 if "$RCLONE_BIN" listremotes 2>/dev/null | grep -qx 'gdrive:'; then
     echo "Remote 'gdrive:' found. Enabling and starting rclone-gdrive.service..."
     systemctl --user enable --now rclone-gdrive.service

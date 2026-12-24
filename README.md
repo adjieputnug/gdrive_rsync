@@ -1,26 +1,28 @@
-# bazzite_gdrive_rsync
+# Google Drive On-Demand Mount & Tray Monitor for Linux (`bazzite_gdrive_rsync`)
 
-An optimized **on-demand Google Drive mount** (`rclone mount`) paired with a native **KDE Plasma Wayland System Tray & bottom-right Mini Status Monitor** (`Google Drive Sync Monitor`) for **Bazzite** and **Fedora Kinoite** (KDE).
+An optimized **on-demand Google Drive mount** (`rclone mount`) paired with a native **System Tray & bottom-right Mini Status Monitor** (`Google Drive Sync Monitor`) for **all Linux distributions** (Wayland & X11).
 
-Access your entire Google Drive directly in **Dolphin** like OneDrive *Files On-Demand* — without pre-downloading your whole Drive — while keeping recently opened files and pending uploads safely cached on your local NVMe SSD, and monitoring live file transfers from the KDE System Tray.
+Access your entire Google Drive directly in your file manager (**Dolphin**, **Nautilus**, **Thunar**, **Nemo**, etc.) like OneDrive *Files On-Demand* — without pre-downloading your whole Drive — while keeping recently opened files and pending uploads safely cached on your local SSD, and monitoring live file transfers from the System Tray.
 
 ---
 
 ## Features
 
 - **On-Demand Streaming + Local SSD VFS Cache (`--vfs-cache-mode full`)**
-  - Browse all folders in Dolphin immediately without consuming disk space for unused files.
+  - Browse all folders immediately in your file manager without consuming disk space for unused files.
   - Opened files are cached locally (up to `20G` / `168h`) for instant re-opening.
-  - Files copied/cut into `~/GoogleDrive` are written locally first and uploaded asynchronously in the background — safe against temporary internet disconnects.
+  - Files copied or moved into `~/GoogleDrive` are written locally first and uploaded asynchronously in the background — safe against temporary internet disconnects.
 - **Crash-Safe Systemd User Service (`systemd/rclone-gdrive.service`)**
-  - `TimeoutStartSec=infinity` & `StartLimitIntervalSec=0` so large pending VFS upload queues never get killed by Bazzite's default 45-second startup timeout after reboot.
+  - `TimeoutStartSec=infinity` & `StartLimitIntervalSec=0` so large pending VFS upload queues never get killed by tight systemd startup timeouts (such as the 45-second default on Fedora Atomic / Bazzite) after reboot.
   - Background directory tree pre-warming (`vfs/refresh recursive=true`) via `rclone` Remote Control (`127.0.0.1:5572`).
   - `15s` polling interval for near-realtime remote change detection.
 - **Google Drive Sync Monitor (`bin/gdrive-sync-monitor`)**
-  - Native **KDE System Tray** integration via `org.kde.StatusNotifierItem` + `Dbusmenu`.
-  - **Left-click** the tray icon to toggle a dark-themed **Mini Status Popup** anchored at the bottom-right corner via native Wayland `gtk-layer-shell`.
+  - Clean **Google Drive** icon across the System Tray, launcher, and popup header.
+  - Native **System Tray** integration via `org.kde.StatusNotifierItem` (+ optional `Dbusmenu` context menu).
+  - **Left-click** the tray icon to toggle a dark-themed **Mini Status Popup** anchored at the bottom-right corner:
+    - Uses native Wayland `gtk-layer-shell` on supported compositors (KDE Plasma Wayland, Sway, Hyprland, etc.).
+    - Automatically falls back to monitor workarea bottom-right positioning on X11 / other compositors (XFCE, Cinnamon, MATE, GNOME, etc.).
   - Displays connection status, live upload/download progress bars (`%`, speed, ETA), upload queue, SSD cache usage, indexed file count, and recent completed transfers.
-  - **Right-click** menu for quick actions (*Show/Hide Mini Status*, *Open Google Drive Folder*, *Quit*).
   - Standalone single-file installer (`gdrive-sync-monitor-installer.sh`) with embedded icon assets.
 
 ---
@@ -30,34 +32,65 @@ Access your entire Google Drive directly in **Dolphin** like OneDrive *Files On-
 ```text
 bazzite_gdrive_rsync/
 ├── assets/
-│   └── rsync-gdrive.png                 # Tray & application icon (256x256 RGBA)
+│   ├── google-drive.svg                 # Vector Google Drive logo
+│   └── google-drive.png                 # Rendered tray & application icon (256x256 RGBA)
 ├── bin/
-│   └── gdrive-sync-monitor              # Python 3 + GTK3 + GtkLayerShell tray monitor
+│   └── gdrive-sync-monitor              # Python 3 + GTK 3 tray & mini status monitor
 ├── scripts/
 │   ├── build_installer.py               # Rebuilds gdrive-sync-monitor-installer.sh
-│   └── verify_tray.py                   # Verifies KDE StatusNotifierWatcher registration
+│   └── verify_tray.py                   # Verifies StatusNotifierWatcher registration
 ├── systemd/
 │   └── rclone-gdrive.service            # Optimized rclone systemd --user unit
 ├── gdrive-sync-monitor-installer.sh     # Standalone self-contained tray app installer
-├── install.sh                           # Full installer (rclone service + tray + Baloo exclusion)
+├── install.sh                           # Universal Linux installer (rclone service + tray)
 ├── LICENSE
 └── README.md
 ```
 
 ---
 
-## Requirements
+## Requirements & Distro Packages
 
-- **OS:** Bazzite (KDE) / Fedora Kinoite / Linux with KDE Plasma (Wayland)
-- **rclone:** Installed via Homebrew (`brew install rclone`) or system package
-- **Python 3** with system GI bindings & Pillow (included out of the box on Bazzite):
-  - `Gtk 3.0`, `GtkLayerShell 0.1`, `Dbusmenu 0.4`, `PIL` (`Pillow`)
+- **Systemd user session** (`systemctl --user`)
+- **`rclone`** and **`fuse3`** (or `fuse`)
+- **Python 3** with PyGObject (`Gtk 3.0`)
+- **Optional (recommended for full tray menu, Wayland anchoring, and crisp multi-DPI tray icons):**
+  - `gtk-layer-shell` (for native Wayland bottom-right anchoring)
+  - `libdbusmenu-gtk3` / `libdbusmenu` (for tray right-click menu)
+  - `python3-pillow` (for multi-size `IconPixmap` rendering)
+
+### Install Dependencies by Distro
+
+- **Debian / Ubuntu / Linux Mint / Pop!_OS:**
+  ```bash
+  sudo apt update
+  sudo apt install -y rclone fuse3 python3-gi gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1 gir1.2-dbusmenu-0.4 python3-pil
+  ```
+- **Fedora Workstation / KDE / Silverblue / Kinoite:**
+  ```bash
+  sudo dnf install -y rclone fuse3 python3-gobject gtk3 gtk-layer-shell libdbusmenu-gtk3 python3-pillow
+  ```
+- **Bazzite / Universal Blue (Atomic):**
+  ```bash
+  brew install rclone
+  # Python GI, GTK 3, gtk-layer-shell, libdbusmenu, and Pillow are pre-installed on Bazzite KDE
+  ```
+- **Arch Linux / CachyOS / Manjaro / EndeavourOS:**
+  ```bash
+  sudo pacman -S --needed rclone fuse3 python-gobject gtk3 gtk-layer-shell libdbusmenu-glib python-pillow
+  ```
+- **openSUSE Tumbleweed / Leap:**
+  ```bash
+  sudo zypper install -y rclone fuse3 python3-gobject-Gdk typelib-1_0-Gtk-3_0 typelib-1_0-GtkLayerShell-0_1 python3-Pillow
+  ```
+
+> **GNOME note:** GNOME Shell hides legacy AppIndicator/StatusNotifier tray icons by default unless the **AppIndicator and KStatusNotifierItem Support** extension (`gnome-shell-extension-appindicator`) is enabled.
 
 ---
 
 ## Quick Installation
 
-### Option 1: Full Setup (rclone systemd service + Tray Monitor)
+### Option 1: Full Setup (`rclone` systemd service + Tray Monitor)
 
 ```bash
 git clone https://github.com/adjieputnug/bazzite_gdrive_rsync.git
@@ -67,9 +100,9 @@ cd bazzite_gdrive_rsync
 
 What `./install.sh` does:
 1. Installs `Google Drive Sync Monitor` (`~/.local/bin/gdrive-sync-monitor`), icons, desktop launcher, and XDG autostart (`--background`).
-2. Installs `rclone-gdrive.service` to `~/.config/systemd/user/rclone-gdrive.service` (auto-detecting your `rclone` binary path).
-3. Creates `~/GoogleDrive` and excludes it from KDE Baloo (`balooctl6`) so KDE never crawls tens of thousands of cloud files.
-4. Starts `rclone-gdrive.service` automatically if a `gdrive:` remote already exists in `rclone`.
+2. Auto-detects `rclone` and `fusermount3`/`fusermount` paths and installs `rclone-gdrive.service` to `~/.config/systemd/user/rclone-gdrive.service`.
+3. Creates `~/GoogleDrive` and, on KDE Plasma, excludes it from Baloo (`balooctl6`/`balooctl`) so the indexer never crawls tens of thousands of cloud files.
+4. Enables and starts `rclone-gdrive.service` automatically if a `gdrive:` remote already exists in `rclone`.
 
 ### Option 2: Standalone Tray Monitor Only
 
@@ -93,7 +126,7 @@ If you already have `rclone mount` running with `--rc --rc-addr 127.0.0.1:5572 -
 
 ## Configuring `rclone` with Your Own Google Cloud Client ID (Strongly Recommended)
 
-Rclone's built-in shared Google Drive `client_id` shares API quota globally (often causing `Error 403: Quota exceeded` slowdowns/freezes in Dolphin) and is being retired during 2026. Creating your own free personal OAuth Client ID takes ~5 minutes and makes browsing & file opening significantly faster:
+Rclone's built-in shared Google Drive `client_id` shares API quota globally (often causing `Error 403: Quota exceeded` slowdowns/freezes) and is being retired during 2026. Creating your own free personal OAuth Client ID takes ~5 minutes and makes browsing & file opening significantly faster:
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/) and create a project.
 2. Open **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
@@ -112,9 +145,9 @@ Rclone's built-in shared Google Drive `client_id` shares API quota globally (oft
 
 ---
 
-## Dolphin Performance Tip
+## File Manager Performance Tip
 
-To prevent KDE Dolphin from downloading files inside every subfolder just to render folder preview thumbnails, consider disabling **Directory** thumbnails in Dolphin (*Configure → Configure Dolphin → Interface → Previews*, uncheck *Folders*).
+To prevent file managers (such as KDE Dolphin) from downloading files inside every subfolder just to render folder preview thumbnails, consider disabling **Folders / Directory** thumbnails in your file manager's preview settings.
 
 ---
 
@@ -123,11 +156,12 @@ To prevent KDE Dolphin from downloading files inside every subfolder just to ren
 This repository builds on and integrates the following open-source projects and specifications:
 
 - **[rclone](https://rclone.org/)** ([GitHub](https://github.com/rclone/rclone)) — Cloud storage sync & FUSE mount engine (MIT License)
-- **[Bazzite](https://bazzite.gg/)** ([Universal Blue](https://github.com/ublue-os/bazzite)) — Immutable Fedora Atomic / Kinoite gaming & desktop OS target (Apache-2.0 License)
+- **[Bazzite](https://bazzite.gg/)** ([Universal Blue](https://github.com/ublue-os/bazzite)) — Primary development environment (Apache-2.0 License)
 - **[GTK 3](https://www.gtk.org/)** & **PyGObject** — GUI toolkit & Python GObject Introspection bindings (LGPL-2.1+)
 - **[gtk-layer-shell](https://github.com/wmww/gtk-layer-shell)** — Wayland `wlr-layer-shell` library for bottom-right popup anchoring (LGPL-3.0 / MIT)
 - **[libdbusmenu](https://launchpad.net/libdbusmenu)** (`Dbusmenu 0.4`) — D-Bus system tray context menu protocol (LGPL-2.1 / LGPL-3.0)
-- **[Pillow](https://python-pillow.org/)** — Python Imaging Library for `.ico`/`.png` icon scaling & ARGB32 pixmap conversion (HPND / MIT-CMU)
+- **[Pillow](https://python-pillow.org/)** — Python Imaging Library for icon scaling & ARGB32 pixmap conversion (HPND / MIT-CMU)
 - **[KDE StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/)** — Freedesktop / KDE Plasma system tray D-Bus protocol
+- **Google Drive** logo is a trademark of Google LLC, used strictly to identify Google Drive mounts.
 
 Repository license: [MIT License](LICENSE).

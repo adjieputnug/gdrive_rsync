@@ -8,7 +8,7 @@ StartLimitIntervalSec=0
 Type=notify
 TimeoutStartSec=infinity
 TimeoutStopSec=2min
-ExecStart=/home/linuxbrew/.linuxbrew/bin/rclone mount gdrive: %h/GoogleDrive \
+ExecStart=/usr/bin/rclone mount gdrive: %h/GoogleDrive \
   --config %h/.config/rclone/rclone.conf \
   --vfs-cache-mode full \
   --vfs-cache-max-size 20G \
@@ -23,7 +23,7 @@ ExecStart=/home/linuxbrew/.linuxbrew/bin/rclone mount gdrive: %h/GoogleDrive \
   --rc \
   --rc-addr 127.0.0.1:5572 \
   --rc-no-auth
-ExecStartPost=-/home/linuxbrew/.linuxbrew/bin/rclone rc vfs/refresh recursive=true --rc-addr 127.0.0.1:5572 _async=true
+ExecStartPost=-/usr/bin/rclone rc vfs/refresh recursive=true --rc-addr 127.0.0.1:5572 _async=true
 ExecStop=/usr/bin/fusermount3 -uz %h/GoogleDrive
 Restart=on-failure
 RestartSec=10
