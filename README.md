@@ -1,4 +1,4 @@
-# Google Drive On-Demand Mount & Tray Monitor for Linux (`bazzite_gdrive_rsync`)
+# Google Drive On-Demand Mount & Tray Monitor for Linux (`gdrive_rsync`)
 
 An optimized **on-demand Google Drive mount** (`rclone mount`) paired with a native **System Tray & bottom-right Mini Status Monitor** (`Google Drive Sync Monitor`) for **all Linux distributions** (Wayland & X11).
 
@@ -30,7 +30,7 @@ Access your entire Google Drive directly in your file manager (**Dolphin**, **Na
 ## Project Structure
 
 ```text
-bazzite_gdrive_rsync/
+gdrive_rsync/
 ├── assets/
 │   ├── google-drive.svg                 # Vector Google Drive logo
 │   └── google-drive.png                 # Rendered tray & application icon (256x256 RGBA)
@@ -93,8 +93,8 @@ bazzite_gdrive_rsync/
 ### Option 1: Full Setup (`rclone` systemd service + Tray Monitor)
 
 ```bash
-git clone https://github.com/adjieputnug/bazzite_gdrive_rsync.git
-cd bazzite_gdrive_rsync
+git clone https://github.com/adjieputnug/gdrive_rsync.git
+cd gdrive_rsync
 ./install.sh
 ```
 
