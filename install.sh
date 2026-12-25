@@ -83,7 +83,7 @@ install -m 644 "$SCRIPT_DIR/assets/google-drive.png" "$ICON_DIR/hicolor/256x256/
 install -m 644 "$SCRIPT_DIR/assets/google-drive.svg" "$ICON_DIR/hicolor/scalable/apps/gdrive-sync-monitor.svg"
 install -m 644 "$SCRIPT_DIR/assets/emblems/gdrive-cloud-only.svg" "$ICON_DIR/hicolor/scalable/emblems/gdrive-cloud-only.svg"
 install -m 644 "$SCRIPT_DIR/assets/emblems/gdrive-offline-available.svg" "$ICON_DIR/hicolor/scalable/emblems/gdrive-offline-available.svg"
-rm -f "$ICON_DIR/rsync-gdrive.png" "$ICON_DIR/hicolor/"*/apps/rsync-gdrive.png
+rm -f "$ICON_DIR/rsync-gdrive.png" "$ICON_DIR/hicolor/"*/apps/rsync-gdrive.png "$HOME/.cache/icon-cache.kcache"
 
 # 3b. Install file manager context menus (Dolphin, Nemo, Nautilus)
 if command -v dolphin >/dev/null 2>&1 || [[ -d "$HOME/.local/share/kio" ]]; then
@@ -143,7 +143,7 @@ install_dolphin_overlay() {
                 "$image" bash -c '
                     set -e
                     dnf -y install -q --setopt=install_weak_deps=False \
-                        cmake gcc-c++ extra-cmake-modules kf6-kio-devel kf6-kcoreaddons-devel qt6-qtbase-devel
+                        cmake gcc-c++ kf6-kio-devel qt6-qtbase-devel
                     cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release
                     cmake --build /build -j"$(nproc)"
                 '; then

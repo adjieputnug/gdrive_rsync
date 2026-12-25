@@ -1,5 +1,4 @@
 #include <KOverlayIconPlugin>
-#include <KPluginFactory>
 
 #include <QDBusConnection>
 #include <QDateTime>
@@ -17,12 +16,12 @@
 class GdriveOverlayPlugin : public KOverlayIconPlugin
 {
     Q_OBJECT
+    Q_PLUGIN_METADATA(IID "org.kde.overlayicon.gdrive" FILE "gdrive_overlay.json")
 
 public:
-    explicit GdriveOverlayPlugin(QObject *parent = nullptr, const QVariantList &args = {})
+    explicit GdriveOverlayPlugin(QObject *parent = nullptr)
         : KOverlayIconPlugin(parent)
     {
-        Q_UNUSED(args);
 
         const QString home = QDir::homePath();
         m_mountRoot = qEnvironmentVariable("GDRIVE_MOUNT", home + QStringLiteral("/GoogleDrive"));
@@ -225,7 +224,5 @@ private:
     QSet<QString> m_pinned;
     QDateTime m_pinnedMtime;
 };
-
-K_PLUGIN_CLASS_WITH_JSON(GdriveOverlayPlugin, "gdrive_overlay.json")
 
 #include "gdrive_overlay.moc"
