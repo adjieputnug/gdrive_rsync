@@ -25,7 +25,11 @@ Access your entire Google Drive directly in your file manager (**Dolphin**, **Na
     - Native **Wayland** `zwlr_layer_shell_v1` anchoring (KDE Plasma Wayland, Sway, Hyprland) with automatic `xdg_toplevel` fallback (GNOME Wayland).
     - Native **X11** (`x11rb`) borderless utility popup positioned at the bottom-right of `_NET_WORKAREA` (XFCE, Cinnamon, MATE, KDE X11, i3).
   - Displays connection status, live upload/download progress bars (`%`, transferred/size, speed, ETA), upload queue (`vfs/queue`), SSD cache usage, indexed file count, and the last 8 completed transfers with mouse-wheel scrolling.
-  - Single-instance Unix socket (`$XDG_RUNTIME_DIR/gdrive-sync-monitor.sock`) + `--background` autostart flag.
+  - **OneDrive-Style Status Overlay Badges & Context Menus (v0.4.0)**
+    - **Cloud badge (`gdrive-cloud-only`)** on online-only files/folders and **green circle + white checkmark badge (`gdrive-offline-available`)** on locally cached / pinned files/folders.
+    - Right-click **Always Keep Offline** (`--pin`) to stream-download files/folders into the local VFS cache, mark them pinned (`~/.local/share/gdrive-sync-monitor/pinned.json`), and keep them warm against age eviction.
+    - Right-click **Free Up Space (Online-only)** (`--unpin`) to safely remove clean local VFS cache copies (`Dirty == true` unsynced uploads are protected and never evicted) while updating overlay badges live via D-Bus.
+    - Native KDE **Dolphin** `KOverlayIconPlugin` (`plugins/dolphin-overlay/`) + service menu, **Nemo** actions, **Nautilus** scripts, and `gio` emblem metadata.
 
 ---
 
@@ -34,17 +38,30 @@ Access your entire Google Drive directly in your file manager (**Dolphin**, **Na
 ```text
 gdrive_rsync/
 ├── assets/
+│   ├── emblems/
+│   │   ├── gdrive-cloud-only.svg        # Blue/white cloud badge for online-only items
+│   │   └── gdrive-offline-available.svg # Green circle + white checkmark offline badge
 │   ├── google-drive.svg                 # Vector Google Drive logo
 │   └── google-drive.png                 # Tray & application icon (256x256 RGBA)
+├── filemanagers/
+│   ├── dolphin/gdrive-offline.desktop   # Dolphin right-click Always Keep Offline / Free Up Space
+│   ├── nemo/                            # Nemo right-click actions
+│   └── nautilus/                        # Nautilus right-click scripts
+├── plugins/
+│   └── dolphin-overlay/                 # Native KF6/Qt6 C++ KOverlayIconPlugin for Dolphin
+│       ├── CMakeLists.txt
+│       ├── gdrive_overlay.cpp
+│       └── gdrive_overlay.json
 ├── src/
-│   ├── main.rs                          # Single-instance socket, ksni tray, 1s poll loop
+│   ├── main.rs                          # CLI (--pin/--unpin), single-instance, ksni tray, loops
+│   ├── offline.rs                       # Pin/unpin VFS cache logic, pinned.json & keep-alive
 │   ├── popup.rs                         # Pure-Rust Wayland (layer-shell/xdg) & X11 popup
 │   ├── rclone.rs                        # rclone RC API client & completed history tracker
 │   └── render.rs                        # tiny-skia + ab_glyph UI & progress bar renderer
 ├── systemd/
 │   └── rclone-gdrive.service            # Optimized & memory-tuned rclone systemd --user unit
 ├── Cargo.toml                           # Rust crate manifest
-├── install.sh                           # Pure-Bash + Cargo universal Linux installer
+├── install.sh                           # Pure-Bash + Cargo + KF6 plugin installer
 ├── LICENSE
 └── README.md
 ```
@@ -97,10 +114,14 @@ cd gdrive_rsync
 
 What `./install.sh` does:
 1. Builds `gdrive-sync-monitor` in release mode via `cargo build --release`.
-2. Installs `~/.local/bin/gdrive-sync-monitor`, Google Drive icons, desktop launcher, and XDG autostart (`--background`), and starts the tray monitor.
-3. Auto-detects `rclone` and `fusermount3`/`fusermount` paths and installs `rclone-gdrive.service` to `~/.config/systemd/user/rclone-gdrive.service`.
-4. Creates `~/GoogleDrive` and, on KDE Plasma, excludes it from Baloo (`balooctl6`/`balooctl`) so the indexer never crawls tens of thousands of cloud files.
-5. Enables and starts `rclone-gdrive.service` automatically if a `gdrive:` remote already exists in `rclone`.
+2. Installs `~/.local/bin/gdrive-sync-monitor`, Google Drive icons, cloud/offline SVG emblems, desktop launcher, and XDG autostart (`--background`), and starts the tray monitor.
+3. Installs right-click *Always Keep Offline* / *Free Up Space (Online-only)* menus for Dolphin, Nemo, and Nautilus.
+4. When Dolphin is present, compiles and installs the user-local KF6 `KOverlayIconPlugin` (`~/.local/lib/qt6/plugins/kf6/overlayicon/gdrive_overlay.so`) natively via `cmake` or via an ephemeral Fedora `podman` build container on immutable systems like Bazzite/Kinoite (no `sudo` required).
+5. Auto-detects `rclone` and `fusermount3`/`fusermount` paths and installs `rclone-gdrive.service` to `~/.config/systemd/user/rclone-gdrive.service`.
+6. Creates `~/GoogleDrive` and, on KDE Plasma, excludes it from Baloo (`balooctl6`/`balooctl`) so the indexer never crawls tens of thousands of cloud files.
+7. Enables and starts `rclone-gdrive.service` automatically if a `gdrive:` remote already exists in `rclone`.
+
+> **KDE Dolphin note:** After the first installation, log out and log back in (or start Dolphin with `QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins:${QT_PLUGIN_PATH:-}" dolphin`) so Plasma loads the new user-local Qt6 overlay plugin directory (`~/.config/plasma-workspace/env/gdrive-qt6-plugins.sh`). Also ensure **Details** or **Icons** view shows icon overlays nicely in Dolphin settings.
 
 ### Uninstall
 
@@ -150,6 +171,7 @@ This repository builds on and integrates the following open-source projects and 
 - **[wayland-client](https://github.com/Smithay/wayland-rs)** & **wayland-protocols / wayland-protocols-wlr** — Pure-Rust Wayland & `wlr-layer-shell` client bindings (MIT)
 - **[x11rb](https://github.com/psychon/x11rb)** — Pure-Rust X11 protocol bindings (MIT / Apache-2.0)
 - **[rustix](https://github.com/bytecodealliance/rustix)**, **[serde / serde_json](https://serde.rs/)**, **[png](https://github.com/image-rs/image-png)** — Syscall, JSON, and PNG decoding crates (MIT / Apache-2.0)
+- **[KDE Frameworks KIO / KOverlayIconPlugin & Qt 6](https://api.kde.org/frameworks/kio/html/classKOverlayIconPlugin.html)** — File manager overlay icon plugin API (LGPL-2.0-or-later / Qt 6)
 - **[KDE StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/)** — Freedesktop / KDE Plasma system tray D-Bus protocol
 - **Google Drive** logo is a trademark of Google LLC, used strictly to identify Google Drive mounts.
 

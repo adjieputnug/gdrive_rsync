@@ -1,6 +1,7 @@
 //! Google Drive Sync Monitor (Rust)
 //! Cross-distro System Tray + bottom-right Mini Status popup for rclone Google Drive mount.
 
+mod offline;
 mod popup;
 mod rclone;
 mod render;
@@ -320,7 +321,22 @@ impl ksni::Tray for GdriveTray {
 }
 
 fn main() {
-    let background = env::args().any(|a| a == "--background");
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Some(first) = args.first().map(String::as_str) {
+        match first {
+            "--pin" => {
+                offline::pin_paths(&args[1..]);
+                return;
+            }
+            "--unpin" => {
+                offline::unpin_paths(&args[1..]);
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    let background = args.iter().any(|a| a == "--background");
     if try_signal_existing(background) {
         return;
     }
@@ -379,6 +395,15 @@ fn main() {
             popup_poll.send(PopupCommand::Redraw);
         });
     }
+
+    // Periodically keep pinned offline files warm inside rclone VFS cache
+    thread::spawn(|| {
+        thread::sleep(Duration::from_secs(30));
+        loop {
+            offline::keep_pinned_alive();
+            thread::sleep(Duration::from_secs(6 * 3600));
+        }
+    });
 
     run_event_loop(shared, gdrive_dir, !background, rx, wake_rx);
     let _ = std::fs::remove_file(&sock_path);

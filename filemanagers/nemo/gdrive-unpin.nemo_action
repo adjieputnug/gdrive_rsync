@@ -1,0 +1,8 @@
+[Nemo Action]
+Name=Google Drive: Free Up Space (Online-only)
+Comment=Remove local VFS cache copy while keeping files safely on Google Drive
+Exec=gdrive-sync-monitor --unpin %F
+Icon-Name=gdrive-cloud-only
+Selection=any
+Extensions=any;
+Quote=double
