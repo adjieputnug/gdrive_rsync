@@ -1,167 +1,117 @@
 //! Google Drive Sync Monitor (Rust)
-//! Lightweight pure-D-Bus StatusNotifierItem tray monitor for rclone Google Drive mount.
+//! Cross-distro System Tray + bottom-right Mini Status popup for rclone Google Drive mount.
+
+mod popup;
+mod rclone;
+mod render;
 
 use std::env;
-use std::fs::File;
-use std::io::{BufReader, Read, Write};
-use std::net::TcpStream;
+use std::io::{Cursor, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use ksni::blocking::TrayMethods;
 use ksni::{Icon, MenuItem, ToolTip};
-use serde::Deserialize;
+use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, PremultipliedColorU8, Transform};
 
-const RC_ADDR: &str = "127.0.0.1:5572";
-const POLL_SEC: u64 = 3;
+use popup::{PopupCommand, PopupHandle, create_popup_channel, run_event_loop};
+use rclone::{MonitorState, SharedMonitor, human_bytes, human_eta, poll_and_update, rc_post_fire};
 
-#[derive(Default, Deserialize, Clone)]
-struct TransferItem {
-    name: Option<String>,
-    size: Option<u64>,
-    bytes: Option<u64>,
-    percentage: Option<f64>,
-    eta: Option<u64>,
-}
+const ICON_PNG: &[u8] = include_bytes!("../assets/google-drive.png");
+const POLL_SEC: u64 = 1;
 
-#[derive(Default, Deserialize, Clone)]
-struct CoreStats {
-    bytes: Option<u64>,
-    speed: Option<f64>,
-    errors: Option<u64>,
-    transferring: Option<Vec<TransferItem>>,
-}
-
-#[derive(Default, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct DiskCacheStats {
-    bytes_used: Option<u64>,
-    files: Option<u64>,
-    uploads_queued: Option<u64>,
-    uploads_in_progress: Option<u64>,
-}
-
-#[derive(Default, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct VfsStats {
-    disk_cache: Option<DiskCacheStats>,
-}
-
-#[derive(Clone, Default)]
-struct MonitorState {
-    connected: bool,
-    core: CoreStats,
-    vfs: VfsStats,
-}
-
-fn rc_post<T: for<'de> Deserialize<'de>>(endpoint: &str) -> Option<T> {
-    let mut stream = TcpStream::connect(RC_ADDR).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-    let req = format!(
-        "POST /{} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-        endpoint, RC_ADDR
-    );
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp).ok()?;
-    let (_hdr, body) = resp.split_once("\r\n\r\n")?;
-    serde_json::from_str::<T>(body).ok()
-}
-
-fn rc_post_fire(endpoint: &str) {
-    if let Ok(mut stream) = TcpStream::connect(RC_ADDR) {
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-        let req = format!(
-            "POST /{} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
-            endpoint, RC_ADDR
-        );
-        let _ = stream.write_all(req.as_bytes());
-    }
-}
-
-fn poll_rclone() -> MonitorState {
-    match rc_post::<CoreStats>("core/stats") {
-        Some(core) => {
-            let vfs = rc_post::<VfsStats>("vfs/stats").unwrap_or_default();
-            MonitorState {
-                connected: true,
-                core,
-                vfs,
-            }
-        }
-        None => MonitorState::default(),
-    }
-}
-
-fn human_bytes(n: u64) -> String {
-    let mut v = n as f64;
-    for unit in ["B", "KiB", "MiB", "GiB", "TiB"] {
-        if v < 1024.0 || unit == "TiB" {
-            return if unit == "B" {
-                format!("{:.0} {}", v, unit)
-            } else {
-                format!("{:.1} {}", v, unit)
-            };
-        }
-        v /= 1024.0;
-    }
-    format!("{} B", n)
-}
-
-fn human_eta(sec: Option<u64>) -> String {
-    let Some(s) = sec else { return "-".into(); };
-    if s < 60 {
-        format!("{}s", s)
-    } else if s < 3600 {
-        format!("{}m {}s", s / 60, s % 60)
+fn socket_path() -> PathBuf {
+    if let Ok(dir) = env::var("XDG_RUNTIME_DIR") {
+        PathBuf::from(dir).join("gdrive-sync-monitor.sock")
     } else {
-        format!("{}h {}m", s / 3600, (s % 3600) / 60)
+        PathBuf::from(format!("/tmp/gdrive-sync-monitor-{}.sock", std::process::id()))
     }
+}
+
+fn try_signal_existing(background: bool) -> bool {
+    let sock = socket_path();
+    let Ok(mut stream) = UnixStream::connect(&sock) else {
+        return false;
+    };
+    if !background {
+        let _ = stream.write_all(b"toggle");
+    } else {
+        let _ = stream.write_all(b"noop");
+    }
+    true
 }
 
 fn load_tray_icons() -> Vec<Icon> {
-    let home = env::var("HOME").unwrap_or_default();
-    let candidates = [
-        PathBuf::from(&home).join(".local/share/icons/gdrive-sync-monitor.png"),
-        PathBuf::from(&home).join(".local/share/icons/hicolor/48x48/apps/gdrive-sync-monitor.png"),
-    ];
-    for path in candidates {
-        let Ok(file) = File::open(&path) else { continue; };
-        let decoder = png::Decoder::new(BufReader::new(file));
-        let Ok(mut reader) = decoder.read_info() else { continue; };
-        let mut buf = vec![0; reader.output_buffer_size()];
-        let Ok(info) = reader.next_frame(&mut buf) else { continue; };
-        let bytes = &buf[..info.buffer_size()];
-        let mut argb = Vec::with_capacity((info.width * info.height * 4) as usize);
-        match info.color_type {
-            png::ColorType::Rgba => {
-                for px in bytes.chunks_exact(4) {
-                    argb.extend_from_slice(&[px[3], px[0], px[1], px[2]]);
-                }
-            }
-            png::ColorType::Rgb => {
-                for px in bytes.chunks_exact(3) {
-                    argb.extend_from_slice(&[255, px[0], px[1], px[2]]);
-                }
-            }
-            _ => continue,
+    let decoder = png::Decoder::new(Cursor::new(ICON_PNG));
+    let Ok(mut reader) = decoder.read_info() else {
+        return Vec::new();
+    };
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let Ok(info) = reader.next_frame(&mut buf) else {
+        return Vec::new();
+    };
+    let bytes = &buf[..info.buffer_size()];
+    let Some(mut src_pix) = Pixmap::new(info.width, info.height) else {
+        return Vec::new();
+    };
+    for (px, dst) in bytes.chunks_exact(4).zip(src_pix.pixels_mut().iter_mut()) {
+        if let Some(c) = PremultipliedColorU8::from_rgba(
+            ((px[0] as u16 * px[3] as u16) / 255) as u8,
+            ((px[1] as u16 * px[3] as u16) / 255) as u8,
+            ((px[2] as u16 * px[3] as u16) / 255) as u8,
+            px[3],
+        ) {
+            *dst = c;
         }
-        return vec![Icon {
-            width: info.width as i32,
-            height: info.height as i32,
-            data: argb,
-        }];
     }
-    Vec::new()
+
+    let mut out = Vec::new();
+    for sz in [24u32, 32, 48, 64] {
+        let Some(mut dst_pix) = Pixmap::new(sz, sz) else { continue; };
+        let sx = sz as f32 / info.width as f32;
+        let sy = sz as f32 / info.height as f32;
+        dst_pix.draw_pixmap(
+            0,
+            0,
+            src_pix.as_ref(),
+            &PixmapPaint {
+                quality: FilterQuality::Bilinear,
+                ..PixmapPaint::default()
+            },
+            Transform::from_scale(sx, sy),
+            None,
+        );
+        let mut argb = Vec::with_capacity((sz * sz * 4) as usize);
+        for p in dst_pix.pixels() {
+            let a = p.alpha();
+            if a == 0 {
+                argb.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                // Un-premultiply back to straight ARGB32 for StatusNotifierItem IconPixmap
+                let r = ((p.red() as u16 * 255) / a as u16).min(255) as u8;
+                let g = ((p.green() as u16 * 255) / a as u16).min(255) as u8;
+                let b = ((p.blue() as u16 * 255) / a as u16).min(255) as u8;
+                argb.extend_from_slice(&[a, r, g, b]);
+            }
+        }
+        out.push(Icon {
+            width: sz as i32,
+            height: sz as i32,
+            data: argb,
+        });
+    }
+    out
 }
 
 struct GdriveTray {
     state: MonitorState,
     icons: Vec<Icon>,
     gdrive_dir: String,
+    popup: PopupHandle,
 }
 
 impl ksni::Tray for GdriveTray {
@@ -174,36 +124,38 @@ impl ksni::Tray for GdriveTray {
     }
 
     fn icon_name(&self) -> String {
-        if self.icons.is_empty() {
-            "gdrive-sync-monitor".into()
-        } else {
-            String::new()
-        }
+        "gdrive-sync-monitor".into()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
         self.icons.clone()
     }
 
+    fn overlay_icon_name(&self) -> String {
+        let active = self.state.core.transferring.as_ref().is_some_and(|v| !v.is_empty());
+        let queued = !self.state.queue.is_empty();
+        if self.state.connected && (active || queued) {
+            "emblem-synchronizing".into()
+        } else {
+            String::new()
+        }
+    }
+
     fn tool_tip(&self) -> ToolTip {
         if !self.state.connected {
             return ToolTip {
                 title: "Google Drive Sync Monitor".into(),
-                description: "rclone Disconnected".into(),
+                description: "Rclone disconnected".into(),
                 ..Default::default()
             };
         }
         let active = self.state.core.transferring.as_ref().map(|v| v.len()).unwrap_or(0);
         let speed = self.state.core.speed.unwrap_or(0.0) as u64;
-        let cache = self.state.vfs.disk_cache.as_ref();
-        let queued = cache.and_then(|c| c.uploads_queued).unwrap_or(0);
-        let used = cache.and_then(|c| c.bytes_used).unwrap_or(0);
-        let desc = if active > 0 {
-            format!("Syncing {} file(s) @ {}/s | Cache: {}", active, human_bytes(speed), human_bytes(used))
-        } else if queued > 0 {
-            format!("Uploads queued: {} | Cache: {}", queued, human_bytes(used))
+        let queued = self.state.queue.len();
+        let desc = if active > 0 || queued > 0 {
+            format!("Syncing {} file(s) ({}/s)", active, human_bytes(speed))
         } else {
-            format!("Connected — Idle | Cache: {}", human_bytes(used))
+            "Google Drive active & synced (click for status)".into()
         };
         ToolTip {
             title: "Google Drive Sync Monitor".into(),
@@ -213,27 +165,46 @@ impl ksni::Tray for GdriveTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
-        let _ = Command::new("xdg-open").arg(&self.gdrive_dir).spawn();
+        self.popup.send(PopupCommand::Toggle);
+    }
+
+    fn secondary_activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
+        self.popup.send(PopupCommand::Toggle);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         use ksni::menu::*;
         let mut items: Vec<MenuItem<Self>> = Vec::new();
         if !self.state.connected {
-            items.push(StandardItem {
-                label: "Status: rclone Disconnected".into(),
-                enabled: false,
-                ..Default::default()
-            }.into());
+            items.push(
+                StandardItem {
+                    label: "Status: Rclone Disconnected".into(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
         } else {
             let transfers = self.state.core.transferring.as_deref().unwrap_or(&[]);
             let speed = self.state.core.speed.unwrap_or(0.0) as u64;
-            let status_lbl = if transfers.is_empty() {
-                "Status: Connected — Idle".to_string()
+            let status_lbl = if transfers.is_empty() && self.state.queue.is_empty() {
+                "Status: Active & Synced".to_string()
             } else {
-                format!("Status: Syncing {} file(s) @ {}/s", transfers.len(), human_bytes(speed))
+                format!(
+                    "Status: Syncing {} active, {} queued ({}/s)",
+                    transfers.len(),
+                    self.state.queue.len(),
+                    human_bytes(speed)
+                )
             };
-            items.push(StandardItem { label: status_lbl, enabled: false, ..Default::default() }.into());
+            items.push(
+                StandardItem {
+                    label: status_lbl,
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+            );
 
             if !transfers.is_empty() {
                 items.push(MenuItem::Separator);
@@ -243,94 +214,172 @@ impl ksni::Tray for GdriveTray {
                     let done = human_bytes(tr.bytes.unwrap_or(0));
                     let total = human_bytes(tr.size.unwrap_or(0));
                     let eta = human_eta(tr.eta);
-                    items.push(StandardItem {
-                        label: format!("{} ({:.0}%, {}/{}, ETA {})", name, pct, done, total, eta),
-                        enabled: false,
-                        ..Default::default()
-                    }.into());
+                    items.push(
+                        StandardItem {
+                            label: format!("{} ({:.0}%, {}/{}, ETA {})", name, pct, done, total, eta),
+                            enabled: false,
+                            ..Default::default()
+                        }
+                        .into(),
+                    );
                 }
             }
 
             if let Some(dc) = &self.state.vfs.disk_cache {
                 items.push(MenuItem::Separator);
-                items.push(StandardItem {
+                items.push(
+                    StandardItem {
+                        label: format!(
+                            "SSD Cache: {} ({} files) | Queued: {}",
+                            human_bytes(dc.bytes_used.unwrap_or(0)),
+                            dc.files.unwrap_or(0),
+                            dc.uploads_queued.unwrap_or(0),
+                        ),
+                        enabled: false,
+                        ..Default::default()
+                    }
+                    .into(),
+                );
+            }
+
+            items.push(
+                StandardItem {
                     label: format!(
-                        "VFS Cache: {} ({} files) | Queued: {} | Uploading: {}",
-                        human_bytes(dc.bytes_used.unwrap_or(0)),
-                        dc.files.unwrap_or(0),
-                        dc.uploads_queued.unwrap_or(0),
-                        dc.uploads_in_progress.unwrap_or(0),
+                        "Transferred: {} | Errors: {}",
+                        human_bytes(self.state.core.bytes.unwrap_or(0)),
+                        self.state.core.errors.unwrap_or(0),
                     ),
                     enabled: false,
                     ..Default::default()
-                }.into());
-            }
-
-            items.push(StandardItem {
-                label: format!(
-                    "Transferred: {} | Errors: {}",
-                    human_bytes(self.state.core.bytes.unwrap_or(0)),
-                    self.state.core.errors.unwrap_or(0),
-                ),
-                enabled: false,
-                ..Default::default()
-            }.into());
+                }
+                .into(),
+            );
         }
 
         items.push(MenuItem::Separator);
-        items.push(StandardItem {
-            label: "Open Google Drive Folder".into(),
-            icon_name: "folder-open".into(),
-            activate: Box::new(|this: &mut Self, _| {
-                let _ = Command::new("xdg-open").arg(&this.gdrive_dir).spawn();
-            }),
-            ..Default::default()
-        }.into());
-        items.push(StandardItem {
-            label: "Refresh VFS Cache".into(),
-            icon_name: "view-refresh".into(),
-            activate: Box::new(|_, _| {
-                thread::spawn(|| rc_post_fire("vfs/refresh"));
-            }),
-            ..Default::default()
-        }.into());
-        items.push(StandardItem {
-            label: "Restart rclone Mount".into(),
-            icon_name: "system-reboot".into(),
-            activate: Box::new(|_, _| {
-                let _ = Command::new("systemctl")
-                    .args(["--user", "restart", "rclone-gdrive.service"])
-                    .spawn();
-            }),
-            ..Default::default()
-        }.into());
+        items.push(
+            StandardItem {
+                label: "Show / Hide Mini Status".into(),
+                icon_name: "view-statistics".into(),
+                activate: Box::new(|this: &mut Self, _| {
+                    this.popup.send(PopupCommand::Toggle);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            StandardItem {
+                label: "Open Google Drive Folder".into(),
+                icon_name: "folder-open".into(),
+                activate: Box::new(|this: &mut Self, _| {
+                    let _ = Command::new("xdg-open").arg(&this.gdrive_dir).spawn();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            StandardItem {
+                label: "Refresh VFS Cache".into(),
+                icon_name: "view-refresh".into(),
+                activate: Box::new(|_, _| {
+                    thread::spawn(|| rc_post_fire("vfs/refresh", "{\"recursive\":\"true\",\"_async\":\"true\"}"));
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            StandardItem {
+                label: "Restart rclone Mount".into(),
+                icon_name: "system-reboot".into(),
+                activate: Box::new(|_, _| {
+                    let _ = Command::new("systemctl")
+                        .args(["--user", "restart", "rclone-gdrive.service"])
+                        .spawn();
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
         items.push(MenuItem::Separator);
-        items.push(StandardItem {
-            label: "Quit".into(),
-            icon_name: "application-exit".into(),
-            activate: Box::new(|_, _| std::process::exit(0)),
-            ..Default::default()
-        }.into());
+        items.push(
+            StandardItem {
+                label: "Quit".into(),
+                icon_name: "application-exit".into(),
+                activate: Box::new(|this: &mut Self, _| {
+                    this.popup.send(PopupCommand::Quit);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
         items
     }
 }
 
 fn main() {
+    let background = env::args().any(|a| a == "--background");
+    if try_signal_existing(background) {
+        return;
+    }
+
+    let sock_path = socket_path();
+    let _ = std::fs::remove_file(&sock_path);
+    let listener = UnixListener::bind(&sock_path).ok();
+
     let home = env::var("HOME").unwrap_or_default();
     let gdrive_dir = format!("{}/GoogleDrive", home);
-    let tray = GdriveTray {
-        state: poll_rclone(),
-        icons: load_tray_icons(),
-        gdrive_dir,
-    };
+    let shared: rclone::SharedState = Arc::new(Mutex::new(SharedMonitor::default()));
+    let initial_state = poll_and_update(&shared);
 
-    let handle = tray.spawn().expect("Failed to register gdrive-sync-monitor SNI tray");
+    let (popup_handle, rx, wake_rx) = create_popup_channel();
 
-    loop {
-        thread::sleep(Duration::from_secs(POLL_SEC));
-        let st = poll_rclone();
-        handle.update(|t| {
-            t.state = st;
+    if let Some(listener) = listener {
+        let p = popup_handle.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut s = stream;
+                let mut buf = [0u8; 32];
+                if let Ok(n) = s.read(&mut buf) {
+                    let msg = std::str::from_utf8(&buf[..n]).unwrap_or("");
+                    match msg.trim() {
+                        "toggle" => p.send(PopupCommand::Toggle),
+                        "show" => p.send(PopupCommand::Show),
+                        "hide" => p.send(PopupCommand::Hide),
+                        "quit" => p.send(PopupCommand::Quit),
+                        _ => {}
+                    }
+                }
+            }
         });
     }
+
+    let tray = GdriveTray {
+        state: initial_state,
+        icons: load_tray_icons(),
+        gdrive_dir: gdrive_dir.clone(),
+        popup: popup_handle.clone(),
+    };
+    let tray_handle = tray
+        .spawn()
+        .expect("Failed to register gdrive-sync-monitor StatusNotifierItem");
+
+    // 1-second background polling thread for tray + live popup redraws
+    {
+        let shared_poll = shared.clone();
+        let popup_poll = popup_handle.clone();
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_secs(POLL_SEC));
+            let st = poll_and_update(&shared_poll);
+            tray_handle.update(|t| {
+                t.state = st;
+            });
+            popup_poll.send(PopupCommand::Redraw);
+        });
+    }
+
+    run_event_loop(shared, gdrive_dir, !background, rx, wake_rx);
+    let _ = std::fs::remove_file(&sock_path);
 }
