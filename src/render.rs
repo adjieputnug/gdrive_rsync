@@ -10,8 +10,8 @@ use tiny_skia::{
 
 use crate::rclone::{MonitorState, human_bytes, human_eta};
 
-pub const WIDTH: u32 = 380;
-pub const HEIGHT: u32 = 440;
+pub const WIDTH: u32 = 440;
+pub const HEIGHT: u32 = 490;
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/google-drive.png");
 
@@ -43,7 +43,7 @@ pub struct HitTargets {
 pub struct Renderer {
     font_reg: Option<FontVec>,
     font_bold: Option<FontVec>,
-    icon_24: Option<Pixmap>,
+    icon_28: Option<Pixmap>,
 }
 
 fn find_font(query: &str, fallbacks: &[&str]) -> Option<FontVec> {
@@ -68,7 +68,7 @@ fn find_font(query: &str, fallbacks: &[&str]) -> Option<FontVec> {
     None
 }
 
-fn load_icon_24() -> Option<Pixmap> {
+fn load_icon_28() -> Option<Pixmap> {
     let decoder = png::Decoder::new(Cursor::new(ICON_PNG));
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()];
@@ -85,9 +85,9 @@ fn load_icon_24() -> Option<Pixmap> {
             *dst = c;
         }
     }
-    let mut scaled = Pixmap::new(24, 24)?;
-    let sx = 24.0 / info.width as f32;
-    let sy = 24.0 / info.height as f32;
+    let mut scaled = Pixmap::new(28, 28)?;
+    let sx = 28.0 / info.width as f32;
+    let sy = 28.0 / info.height as f32;
     scaled.draw_pixmap(
         0,
         0,
@@ -127,7 +127,7 @@ impl Renderer {
         Self {
             font_reg,
             font_bold,
-            icon_24: load_icon_24(),
+            icon_28: load_icon_28(),
         }
     }
 
@@ -145,58 +145,65 @@ impl Renderer {
         let w = WIDTH as f32;
         let h = HEIGHT as f32;
 
-        // Window background + border
-        fill_round_rect(&mut pix, 0.5, 0.5, w - 1.0, h - 1.0, 12.0, rgba(24, 24, 37, 248));
+        // Opaque dark rounded card background
+        fill_round_rect(&mut pix, 0.5, 0.5, w - 1.0, h - 1.0, 12.0, rgba(24, 24, 37, 255));
 
         // Header bar
-        let hdr_h = 54.0;
-        fill_top_round_rect(&mut pix, 1.0, 1.0, w - 2.0, hdr_h, 11.0, rgba(30, 30, 46, 245));
-        fill_rect(&mut pix, 1.0, hdr_h, w - 2.0, 1.0, rgba(255, 255, 255, 22));
+        let hdr_h = 64.0;
+        fill_top_round_rect(&mut pix, 1.0, 1.0, w - 2.0, hdr_h, 11.0, rgba(30, 30, 46, 255));
+        fill_rect(&mut pix, 1.0, hdr_h, w - 2.0, 1.0, rgba(255, 255, 255, 28));
 
         // Footer bar
-        let ftr_h = 34.0;
+        let ftr_h = 42.0;
         let ftr_y = h - ftr_h - 1.0;
-        fill_bottom_round_rect(&mut pix, 1.0, ftr_y, w - 2.0, ftr_h, 11.0, rgba(30, 30, 46, 245));
-        fill_rect(&mut pix, 1.0, ftr_y, w - 2.0, 1.0, rgba(255, 255, 255, 22));
+        fill_bottom_round_rect(&mut pix, 1.0, ftr_y, w - 2.0, ftr_h, 11.0, rgba(30, 30, 46, 255));
+        fill_rect(&mut pix, 1.0, ftr_y, w - 2.0, 1.0, rgba(255, 255, 255, 28));
 
         // Header icon & title
-        if let Some(ico) = &self.icon_24 {
+        if let Some(ico) = &self.icon_28 {
             pix.draw_pixmap(
-                12,
-                15,
+                14,
+                19,
                 ico.as_ref(),
                 &PixmapPaint::default(),
                 Transform::identity(),
                 None,
             );
         }
-        self.draw_text(&mut pix, true, 14.0, 44.0, 24.0, "Google Drive", [255, 255, 255, 255], None);
+        self.draw_text(&mut pix, true, 19.0, 52.0, 29.0, "Google Drive", [255, 255, 255, 255], None);
 
         let transfers = state.core.transferring.as_deref().unwrap_or(&[]);
         let (status_txt, status_col) = if !state.initialized {
-            ("● Connecting...".to_string(), [166, 173, 200, 255])
+            ("Connecting...".to_string(), [166, 173, 200, 255])
         } else if !state.connected {
-            ("● Rclone Disconnected".to_string(), [243, 139, 168, 255])
+            ("Rclone Disconnected".to_string(), [243, 139, 168, 255])
         } else if !transfers.is_empty() || !state.queue.is_empty() {
             (
-                format!("● Syncing ({} active, {} queued)", transfers.len(), state.queue.len()),
+                format!("Syncing ({} active, {} queued)", transfers.len(), state.queue.len()),
                 [166, 227, 161, 255],
             )
         } else {
-            ("● Active & Synced".to_string(), [166, 227, 161, 255])
+            ("Active & Synced".to_string(), [166, 227, 161, 255])
         };
-        self.draw_text(&mut pix, true, 11.5, 44.0, 41.0, &status_txt, status_col, None);
+        fill_circle(
+            &mut pix,
+            57.0,
+            45.5,
+            4.5,
+            rgba(status_col[0], status_col[1], status_col[2], status_col[3]),
+        );
+        self.draw_text(&mut pix, true, 14.5, 67.0, 50.0, &status_txt, status_col, None);
 
-        // Header buttons: Open, X
-        let open_btn = RectI { x: 286, y: 15, w: 50, h: 24 };
-        let close_btn = RectI { x: 342, y: 15, w: 26, h: 24 };
-        let quit_btn = RectI { x: 296, y: (ftr_y + 5.0) as i32, w: 72, h: 24 };
+        // Header & footer buttons
+        let open_btn = RectI { x: 326, y: 18, w: 62, h: 28 };
+        let close_btn = RectI { x: 396, y: 18, w: 30, h: 28 };
+        let quit_btn = RectI { x: 336, y: (ftr_y + 7.0) as i32, w: 90, h: 28 };
 
-        self.draw_button(&mut pix, open_btn, "Open", hover_pos);
-        self.draw_button(&mut pix, close_btn, "×", hover_pos);
+        self.draw_button(&mut pix, open_btn, "Open", 13.5, 4.8, hover_pos);
+        self.draw_button(&mut pix, close_btn, "×", 16.0, 5.5, hover_pos);
 
-        // Stats summary line
-        let summary_y = hdr_h + 10.0;
+        // Stats summary strip
+        let summary_y = hdr_h + 12.0;
         let summary_txt = if !state.initialized {
             "Loading stats...".to_string()
         } else if !state.connected {
@@ -220,40 +227,40 @@ impl Renderer {
                 indexed
             )
         };
-        let summary_lines = self.wrap_text(false, 11.0, &summary_txt, w - 24.0);
-        let mut sy = summary_y + 11.0;
+        let summary_lines = self.wrap_text(false, 13.5, &summary_txt, w - 28.0);
+        let mut sy = summary_y + 13.0;
         for line in summary_lines.iter().take(2) {
-            self.draw_text(&mut pix, false, 11.0, 12.0, sy, line, [166, 173, 200, 255], None);
-            sy += 15.0;
+            self.draw_text(&mut pix, false, 13.5, 14.0, sy, line, [186, 194, 222, 255], None);
+            sy += 19.0;
         }
-        let body_top = (summary_y + (summary_lines.len().min(2) as f32) * 15.0 + 6.0).ceil();
-        let body_bottom = ftr_y - 6.0;
+        let body_top = (summary_y + (summary_lines.len().min(2) as f32) * 19.0 + 10.0).ceil();
+        let body_bottom = ftr_y - 8.0;
         let body_h = (body_bottom - body_top).max(40.0);
         let clip_rect = (10.0, body_top, w - 20.0, body_h);
 
-        // First measure / render scrollable content
+        // Scrollable content
         let mut cy = body_top - scroll_y as f32;
         let start_y = cy;
 
         // Section 1: Active Transfers
-        self.draw_text(&mut pix, true, 11.5, 12.0, cy + 12.0, "Active Transfers", [137, 180, 250, 255], Some(clip_rect));
-        cy += 20.0;
+        self.draw_text(&mut pix, true, 15.0, 14.0, cy + 15.0, "Active Transfers", [137, 180, 250, 255], Some(clip_rect));
+        cy += 26.0;
         if !state.connected || transfers.is_empty() {
-            self.draw_text(&mut pix, false, 11.5, 12.0, cy + 13.0, "No active transfers.", [166, 173, 200, 255], Some(clip_rect));
-            cy += 22.0;
+            self.draw_text(&mut pix, false, 14.0, 14.0, cy + 15.0, "No active transfers.", [166, 173, 200, 255], Some(clip_rect));
+            cy += 28.0;
         } else {
             for t in transfers {
-                let card_h = 56.0;
-                fill_round_rect_clipped(&mut pix, 12.0, cy, w - 28.0, card_h, 8.0, rgba(49, 50, 68, 175), clip_rect);
-                let name = self.ellipsize_middle(true, 11.5, t.name.as_deref().unwrap_or("?"), w - 48.0);
-                self.draw_text(&mut pix, true, 11.5, 21.0, cy + 16.0, &name, [205, 214, 244, 255], Some(clip_rect));
+                let card_h = 74.0;
+                fill_round_rect_clipped(&mut pix, 14.0, cy, w - 32.0, card_h, 8.0, rgba(49, 50, 68, 195), clip_rect);
+                let name = self.ellipsize_middle(true, 14.0, t.name.as_deref().unwrap_or("?"), w - 52.0);
+                self.draw_text(&mut pix, true, 14.0, 24.0, cy + 20.0, &name, [220, 226, 248, 255], Some(clip_rect));
 
                 // Progress bar
-                let bar_x = 21.0;
-                let bar_y = cy + 23.0;
-                let bar_w = w - 48.0;
-                let bar_h = 10.0;
-                fill_round_rect_clipped(&mut pix, bar_x, bar_y, bar_w, bar_h, 4.0, rgba(17, 17, 27, 210), clip_rect);
+                let bar_x = 24.0;
+                let bar_y = cy + 29.0;
+                let bar_w = w - 52.0;
+                let bar_h = 16.0;
+                fill_round_rect_clipped(&mut pix, bar_x, bar_y, bar_w, bar_h, 5.0, rgba(17, 17, 27, 220), clip_rect);
 
                 let size = t.size.unwrap_or(0);
                 let done = t.bytes.unwrap_or(0);
@@ -265,21 +272,23 @@ impl Renderer {
                     0.0
                 };
                 if frac > 0.0 {
-                    let fw = (bar_w * frac).max(6.0);
-                    fill_round_rect_clipped(&mut pix, bar_x, bar_y, fw, bar_h, 4.0, rgba(137, 180, 250, 255), clip_rect);
+                    let fw = (bar_w * frac).max(8.0);
+                    fill_round_rect_clipped(&mut pix, bar_x, bar_y, fw, bar_h, 5.0, rgba(137, 180, 250, 255), clip_rect);
                 } else {
-                    let seg_w = 60.0;
+                    let seg_w = 70.0;
                     let travel = bar_w - seg_w;
                     let phase = ((pulse_tick % 20) as f32) / 19.0;
                     let px = bar_x + travel * phase;
-                    fill_round_rect_clipped(&mut pix, px, bar_y, seg_w, bar_h, 4.0, rgba(137, 180, 250, 210), clip_rect);
+                    fill_round_rect_clipped(&mut pix, px, bar_y, seg_w, bar_h, 5.0, rgba(137, 180, 250, 220), clip_rect);
                 }
                 let pct_txt = if frac > 0.0 {
                     format!("{:.0}%", frac * 100.0)
                 } else {
                     "Starting...".into()
                 };
-                self.draw_text(&mut pix, true, 9.0, bar_x + bar_w * 0.5 - 10.0, bar_y + 8.5, &pct_txt, [255, 255, 255, 255], Some(clip_rect));
+                let ptw = self.measure_text(true, 11.5, &pct_txt);
+                let ptx = bar_x + (bar_w - ptw) * 0.5;
+                self.draw_text(&mut pix, true, 11.5, ptx, bar_y + 12.0, &pct_txt, [255, 255, 255, 255], Some(clip_rect));
 
                 let spd = t.speed.unwrap_or(0.0) as u64;
                 let detail = format!(
@@ -289,48 +298,48 @@ impl Renderer {
                     human_bytes(spd),
                     human_eta(t.eta)
                 );
-                let detail = self.ellipsize_end(false, 10.5, &detail, w - 48.0);
-                self.draw_text(&mut pix, false, 10.5, 21.0, cy + 47.0, &detail, [166, 173, 200, 255], Some(clip_rect));
-                cy += card_h + 6.0;
+                let detail = self.ellipsize_end(false, 13.0, &detail, w - 52.0);
+                self.draw_text(&mut pix, false, 13.0, 24.0, cy + 63.0, &detail, [186, 194, 222, 255], Some(clip_rect));
+                cy += card_h + 8.0;
             }
         }
 
         // Section 2: Upload Queue
-        cy += 4.0;
-        self.draw_text(&mut pix, true, 11.5, 12.0, cy + 12.0, "Upload Queue", [137, 180, 250, 255], Some(clip_rect));
-        cy += 20.0;
+        cy += 6.0;
+        self.draw_text(&mut pix, true, 15.0, 14.0, cy + 15.0, "Upload Queue", [137, 180, 250, 255], Some(clip_rect));
+        cy += 26.0;
         if !state.connected || state.queue.is_empty() {
-            self.draw_text(&mut pix, false, 11.5, 12.0, cy + 13.0, "Upload queue is empty.", [166, 173, 200, 255], Some(clip_rect));
-            cy += 22.0;
+            self.draw_text(&mut pix, false, 14.0, 14.0, cy + 15.0, "Upload queue is empty.", [166, 173, 200, 255], Some(clip_rect));
+            cy += 28.0;
         } else {
             for q in state.queue.iter().take(20) {
-                let card_h = 40.0;
-                fill_round_rect_clipped(&mut pix, 12.0, cy, w - 28.0, card_h, 8.0, rgba(49, 50, 68, 175), clip_rect);
-                let name = self.ellipsize_middle(true, 11.5, q.name.as_deref().unwrap_or("?"), w - 48.0);
-                self.draw_text(&mut pix, true, 11.5, 21.0, cy + 16.0, &name, [205, 214, 244, 255], Some(clip_rect));
+                let card_h = 52.0;
+                fill_round_rect_clipped(&mut pix, 14.0, cy, w - 32.0, card_h, 8.0, rgba(49, 50, 68, 195), clip_rect);
+                let name = self.ellipsize_middle(true, 14.0, q.name.as_deref().unwrap_or("?"), w - 52.0);
+                self.draw_text(&mut pix, true, 14.0, 24.0, cy + 21.0, &name, [220, 226, 248, 255], Some(clip_rect));
                 let st = if q.uploading.unwrap_or(false) { "Uploading" } else { "Waiting to upload" };
                 let detail = format!("{}  |  {}", st, human_bytes(q.size.unwrap_or(0)));
-                self.draw_text(&mut pix, false, 10.5, 21.0, cy + 32.0, &detail, [166, 173, 200, 255], Some(clip_rect));
-                cy += card_h + 6.0;
+                self.draw_text(&mut pix, false, 13.0, 24.0, cy + 41.0, &detail, [186, 194, 222, 255], Some(clip_rect));
+                cy += card_h + 7.0;
             }
         }
 
         // Section 3: Recently Completed
-        cy += 4.0;
-        self.draw_text(&mut pix, true, 11.5, 12.0, cy + 12.0, "Recently Completed", [137, 180, 250, 255], Some(clip_rect));
-        cy += 20.0;
+        cy += 6.0;
+        self.draw_text(&mut pix, true, 15.0, 14.0, cy + 15.0, "Recently Completed", [137, 180, 250, 255], Some(clip_rect));
+        cy += 26.0;
         if state.history.is_empty() {
-            self.draw_text(&mut pix, false, 11.5, 12.0, cy + 13.0, "No completed files in this session.", [166, 173, 200, 255], Some(clip_rect));
-            cy += 22.0;
+            self.draw_text(&mut pix, false, 14.0, 14.0, cy + 15.0, "No completed files in this session.", [166, 173, 200, 255], Some(clip_rect));
+            cy += 28.0;
         } else {
             for h_item in &state.history {
-                let card_h = 40.0;
-                fill_round_rect_clipped(&mut pix, 12.0, cy, w - 28.0, card_h, 8.0, rgba(49, 50, 68, 175), clip_rect);
-                let name = self.ellipsize_middle(true, 11.5, &h_item.name, w - 48.0);
-                self.draw_text(&mut pix, true, 11.5, 21.0, cy + 16.0, &name, [205, 214, 244, 255], Some(clip_rect));
+                let card_h = 52.0;
+                fill_round_rect_clipped(&mut pix, 14.0, cy, w - 32.0, card_h, 8.0, rgba(49, 50, 68, 195), clip_rect);
+                let name = self.ellipsize_middle(true, 14.0, &h_item.name, w - 52.0);
+                self.draw_text(&mut pix, true, 14.0, 24.0, cy + 21.0, &name, [220, 226, 248, 255], Some(clip_rect));
                 let detail = format!("Done {}  |  {}", h_item.timestamp, human_bytes(h_item.size));
-                self.draw_text(&mut pix, false, 10.5, 21.0, cy + 32.0, &detail, [166, 173, 200, 255], Some(clip_rect));
-                cy += card_h + 5.0;
+                self.draw_text(&mut pix, false, 13.0, 24.0, cy + 41.0, &detail, [186, 194, 222, 255], Some(clip_rect));
+                cy += card_h + 7.0;
             }
         }
 
@@ -340,18 +349,18 @@ impl Renderer {
         // Scrollbar indicator if needed
         if max_scroll > 0 {
             let track_h = body_h - 4.0;
-            let thumb_h = ((body_h / content_h) * track_h).clamp(20.0, track_h);
+            let thumb_h = ((body_h / content_h) * track_h).clamp(24.0, track_h);
             let ratio = (scroll_y as f32 / max_scroll as f32).clamp(0.0, 1.0);
             let thumb_y = body_top + 2.0 + ratio * (track_h - thumb_h);
-            fill_round_rect(&mut pix, w - 8.0, thumb_y, 3.5, thumb_h, 1.5, rgba(137, 180, 250, 120));
+            fill_round_rect(&mut pix, w - 9.0, thumb_y, 4.0, thumb_h, 2.0, rgba(137, 180, 250, 140));
         }
 
         // Footer contents
-        self.draw_text(&mut pix, false, 11.0, 12.0, ftr_y + 21.0, "Live rclone monitor", [166, 173, 200, 255], None);
-        self.draw_button(&mut pix, quit_btn, "Quit Tray", hover_pos);
+        self.draw_text(&mut pix, false, 13.0, 14.0, ftr_y + 25.5, "Live rclone monitor", [186, 194, 222, 255], None);
+        self.draw_button(&mut pix, quit_btn, "Quit Tray", 13.5, 4.8, hover_pos);
 
         // Border stroke
-        stroke_round_rect(&mut pix, 0.5, 0.5, w - 1.0, h - 1.0, 12.0, rgba(137, 180, 250, 95));
+        stroke_round_rect(&mut pix, 0.5, 0.5, w - 1.0, h - 1.0, 12.0, rgba(137, 180, 250, 105));
 
         // Convert premultiplied RGBA -> BGRA for Wayland wl_shm Argb8888 / X11 ZPixmap
         let data = pix.data();
@@ -371,18 +380,26 @@ impl Renderer {
         }
     }
 
-    fn draw_button(&self, pix: &mut Pixmap, rect: RectI, label: &str, hover: Option<(f64, f64)>) {
+    fn draw_button(
+        &self,
+        pix: &mut Pixmap,
+        rect: RectI,
+        label: &str,
+        font_size: f32,
+        baseline_offset: f32,
+        hover: Option<(f64, f64)>,
+    ) {
         let hovered = hover.is_some_and(|(hx, hy)| rect.contains(hx, hy));
         let col = if hovered {
-            rgba(137, 180, 250, 105)
+            rgba(137, 180, 250, 115)
         } else {
-            rgba(69, 71, 90, 185)
+            rgba(69, 71, 90, 210)
         };
         fill_round_rect(pix, rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32, 6.0, col);
-        let tw = self.measure_text(false, 11.0, label);
+        let tw = self.measure_text(false, font_size, label);
         let tx = rect.x as f32 + ((rect.w as f32 - tw) * 0.5).max(4.0);
-        let ty = rect.y as f32 + rect.h as f32 * 0.5 + 4.0;
-        self.draw_text(pix, false, 11.0, tx, ty, label, [225, 232, 250, 255], None);
+        let ty = rect.y as f32 + rect.h as f32 * 0.5 + baseline_offset;
+        self.draw_text(pix, false, font_size, tx, ty, label, [235, 240, 255, 255], None);
     }
 
     fn measure_text(&self, bold: bool, size: f32, text: &str) -> f32 {
@@ -559,6 +576,14 @@ fn fill_rect(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, col: Color) {
     let mut paint = Paint::default();
     paint.set_color(col);
     pix.fill_rect(rect, &paint, Transform::identity(), None);
+}
+
+fn fill_circle(pix: &mut Pixmap, cx: f32, cy: f32, r: f32, col: Color) {
+    let Some(path) = PathBuilder::from_circle(cx, cy, r) else { return; };
+    let mut paint = Paint::default();
+    paint.set_color(col);
+    paint.anti_alias = true;
+    pix.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
 fn round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
