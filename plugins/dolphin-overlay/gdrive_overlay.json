@@ -1,0 +1,6 @@
+{
+    "KPlugin": {
+        "Description": "Shows cloud and offline-available badges for rclone Google Drive files in Dolphin",
+        "Name": "Google Drive Overlay Icons"
+    }
+}

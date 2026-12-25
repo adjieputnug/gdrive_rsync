@@ -22,16 +22,31 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     rm -f "$SERVICE_DST"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
 
-    echo "Removing Google Drive Sync Monitor..."
+    echo "Removing Google Drive Sync Monitor & integrations..."
     stop_monitor
-    rm -f "$BIN_PATH" "$APP_DESKTOP" "$AUTOSTART_DESKTOP"
+    rm -f "$BIN_PATH" "$APP_DESKTOP" "$AUTOSTART_DESKTOP" \
+          "$HOME/.local/share/kio/servicemenus/gdrive-offline.desktop" \
+          "$HOME/.local/lib/qt6/plugins/kf6/overlayicon/gdrive_overlay.so" \
+          "$HOME/.config/plasma-workspace/env/gdrive-qt6-plugins.sh" \
+          "$HOME/.local/share/nemo/actions/gdrive-pin.nemo_action" \
+          "$HOME/.local/share/nemo/actions/gdrive-unpin.nemo_action" \
+          "$HOME/.local/share/nautilus/scripts/Google Drive - Keep Offline" \
+          "$HOME/.local/share/nautilus/scripts/Google Drive - Free Up Space"
     rm -f "$ICON_DIR/gdrive-sync-monitor.png" \
           "$ICON_DIR/hicolor/"*/apps/gdrive-sync-monitor.png \
           "$ICON_DIR/hicolor/scalable/apps/gdrive-sync-monitor.svg" \
+          "$ICON_DIR/hicolor/scalable/emblems/gdrive-cloud-only.svg" \
+          "$ICON_DIR/hicolor/scalable/emblems/gdrive-offline-available.svg" \
           "$ICON_DIR/rsync-gdrive.png" \
           "$ICON_DIR/hicolor/"*/apps/rsync-gdrive.png
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$ICON_DIR/hicolor" >/dev/null 2>&1 || true
+    fi
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then
+        kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
     fi
     echo "Uninstall complete."
     echo "Note: $MOUNT_DIR and ~/.config/rclone/rclone.conf were left untouched."
@@ -56,16 +71,113 @@ fi
 echo "Building Rust gdrive-sync-monitor..."
 "$CARGO_BIN" build --release --manifest-path "$SCRIPT_DIR/Cargo.toml"
 
-# 3. Install binary, Google Drive icons, launcher, and autostart
+# 3. Install binary, Google Drive icons, emblems, launcher, and autostart
 stop_monitor
 mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.config/autostart" \
-         "$ICON_DIR/hicolor/256x256/apps" "$ICON_DIR/hicolor/scalable/apps"
+         "$ICON_DIR/hicolor/256x256/apps" "$ICON_DIR/hicolor/scalable/apps" \
+         "$ICON_DIR/hicolor/scalable/emblems"
 
 install -m 755 "$SCRIPT_DIR/target/release/gdrive-sync-monitor" "$BIN_PATH"
 install -m 644 "$SCRIPT_DIR/assets/google-drive.png" "$ICON_DIR/gdrive-sync-monitor.png"
 install -m 644 "$SCRIPT_DIR/assets/google-drive.png" "$ICON_DIR/hicolor/256x256/apps/gdrive-sync-monitor.png"
 install -m 644 "$SCRIPT_DIR/assets/google-drive.svg" "$ICON_DIR/hicolor/scalable/apps/gdrive-sync-monitor.svg"
+install -m 644 "$SCRIPT_DIR/assets/emblems/gdrive-cloud-only.svg" "$ICON_DIR/hicolor/scalable/emblems/gdrive-cloud-only.svg"
+install -m 644 "$SCRIPT_DIR/assets/emblems/gdrive-offline-available.svg" "$ICON_DIR/hicolor/scalable/emblems/gdrive-offline-available.svg"
 rm -f "$ICON_DIR/rsync-gdrive.png" "$ICON_DIR/hicolor/"*/apps/rsync-gdrive.png
+
+# 3b. Install file manager context menus (Dolphin, Nemo, Nautilus)
+if command -v dolphin >/dev/null 2>&1 || [[ -d "$HOME/.local/share/kio" ]]; then
+    mkdir -p "$HOME/.local/share/kio/servicemenus"
+    sed "s|gdrive-sync-monitor|$BIN_PATH|g" \
+        "$SCRIPT_DIR/filemanagers/dolphin/gdrive-offline.desktop" \
+        > "$HOME/.local/share/kio/servicemenus/gdrive-offline.desktop"
+    chmod 644 "$HOME/.local/share/kio/servicemenus/gdrive-offline.desktop"
+fi
+if command -v nemo >/dev/null 2>&1 || [[ -d "$HOME/.local/share/nemo" ]]; then
+    mkdir -p "$HOME/.local/share/nemo/actions"
+    sed "s|gdrive-sync-monitor|$BIN_PATH|g" \
+        "$SCRIPT_DIR/filemanagers/nemo/gdrive-pin.nemo_action" \
+        > "$HOME/.local/share/nemo/actions/gdrive-pin.nemo_action"
+    sed "s|gdrive-sync-monitor|$BIN_PATH|g" \
+        "$SCRIPT_DIR/filemanagers/nemo/gdrive-unpin.nemo_action" \
+        > "$HOME/.local/share/nemo/actions/gdrive-unpin.nemo_action"
+fi
+if command -v nautilus >/dev/null 2>&1 || [[ -d "$HOME/.local/share/nautilus" ]]; then
+    mkdir -p "$HOME/.local/share/nautilus/scripts"
+    sed "s|gdrive-sync-monitor|$BIN_PATH|g" \
+        "$SCRIPT_DIR/filemanagers/nautilus/Google Drive - Keep Offline" \
+        > "$HOME/.local/share/nautilus/scripts/Google Drive - Keep Offline"
+    sed "s|gdrive-sync-monitor|$BIN_PATH|g" \
+        "$SCRIPT_DIR/filemanagers/nautilus/Google Drive - Free Up Space" \
+        > "$HOME/.local/share/nautilus/scripts/Google Drive - Free Up Space"
+    chmod 755 "$HOME/.local/share/nautilus/scripts/Google Drive - Keep Offline" \
+              "$HOME/.local/share/nautilus/scripts/Google Drive - Free Up Space"
+fi
+
+# 3c. Build & install KDE Dolphin KF6 KOverlayIconPlugin (user-local, no sudo)
+install_dolphin_overlay() {
+    local plugin_src="$SCRIPT_DIR/plugins/dolphin-overlay"
+    local plugin_dst_dir="$HOME/.local/lib/qt6/plugins/kf6/overlayicon"
+    local plasma_env="$HOME/.config/plasma-workspace/env/gdrive-qt6-plugins.sh"
+    local tmp_build
+    tmp_build="$(mktemp -d)"
+
+    local built_so=""
+    if command -v cmake >/dev/null 2>&1; then
+        echo "Building Dolphin KF6 overlay plugin natively..."
+        if cmake -S "$plugin_src" -B "$tmp_build" -DCMAKE_BUILD_TYPE=Release >/dev/null 2>&1 \
+           && cmake --build "$tmp_build" -j"$(nproc)" >/dev/null 2>&1; then
+            built_so="$(find "$tmp_build" -name 'gdrive_overlay.so' -type f | head -n1 || true)"
+        fi
+    fi
+
+    if [[ -z "$built_so" ]] && command -v podman >/dev/null 2>&1 && [[ -r /etc/os-release ]]; then
+        local os_id ver_id image
+        os_id="$(. /etc/os-release && echo "${ID:-}")"
+        ver_id="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+        if [[ "$os_id" == "bazzite" || "$os_id" == "fedora" || "$os_id" == "kinoite" || "$os_id" == "silverblue" ]]; then
+            image="registry.fedoraproject.org/fedora:${ver_id:-latest}"
+            echo "Building Dolphin KF6 overlay plugin inside $image container..."
+            if podman run --rm --security-opt label=disable \
+                -v "$plugin_src:/src:ro" -v "$tmp_build:/build:rw" \
+                "$image" bash -c '
+                    set -e
+                    dnf -y install -q --setopt=install_weak_deps=False \
+                        cmake gcc-c++ extra-cmake-modules kf6-kio-devel kf6-kcoreaddons-devel qt6-qtbase-devel
+                    cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release
+                    cmake --build /build -j"$(nproc)"
+                '; then
+                built_so="$(find "$tmp_build" -name 'gdrive_overlay.so' -type f | head -n1 || true)"
+            fi
+        fi
+    fi
+
+    if [[ -n "$built_so" && -f "$built_so" ]]; then
+        mkdir -p "$plugin_dst_dir" "$HOME/.config/plasma-workspace/env"
+        install -m 755 "$built_so" "$plugin_dst_dir/gdrive_overlay.so"
+        cat > "$plasma_env" <<'ENVEOF'
+export QT_PLUGIN_PATH="$HOME/.local/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+export PATH="$HOME/.local/bin:$PATH"
+ENVEOF
+        chmod 644 "$plasma_env"
+        if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+            local merged_qt="$HOME/.local/lib/qt6/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+            dbus-update-activation-environment --systemd "QT_PLUGIN_PATH=$merged_qt" >/dev/null 2>&1 || true
+        fi
+        echo "Installed Dolphin overlay plugin to: $plugin_dst_dir/gdrive_overlay.so"
+    else
+        echo "NOTE: Skipped Dolphin overlay plugin build (install cmake + KF6 development headers or podman)."
+    fi
+    rm -rf "$tmp_build"
+}
+
+if command -v dolphin >/dev/null 2>&1; then
+    install_dolphin_overlay
+fi
+
+if command -v kbuildsycoca6 >/dev/null 2>&1; then
+    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+fi
 
 cat > "$APP_DESKTOP" <<EOF
 [Desktop Entry]

@@ -1,0 +1,8 @@
+[Nemo Action]
+Name=Google Drive: Always Keep Offline
+Comment=Download and pin files inside local rclone cache for offline access
+Exec=gdrive-sync-monitor --pin %F
+Icon-Name=gdrive-offline-available
+Selection=any
+Extensions=any;
+Quote=double

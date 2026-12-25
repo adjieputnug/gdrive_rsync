@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;application/octet-stream;all/allfiles;
+Actions=keep-offline;free-space;
+X-KDE-Priority=TopLevel
+
+[Desktop Action keep-offline]
+Name=Always Keep Offline
+Icon=gdrive-offline-available
+Exec=gdrive-sync-monitor --pin %F
+
+[Desktop Action free-space]
+Name=Free Up Space (Online-only)
+Icon=gdrive-cloud-only
+Exec=gdrive-sync-monitor --unpin %F
